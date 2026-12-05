@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""tccaudit: list and explain the privacy permissions granted on this Mac.
+
+Read-only: it never changes a grant, and opens TCC databases read-only.
+"""
+
+import sys
+
+# Don't write __pycache__ folders: under sudo they'd be owned by root and left
+# in the project. This must run before our own modules are imported.
+sys.dont_write_bytecode = True
+
+import argparse  # noqa: E402
+import os  # noqa: E402
+import pwd  # noqa: E402
+from typing import Callable, Dict, List, Mapping, Optional  # noqa: E402
+
+from check_user import user_section  # noqa: E402
+from finding import Section  # noqa: E402
+from report import format_text, to_json  # noqa: E402
+from signing import check_signature  # noqa: E402
+
+# Each check takes (home, signer, app_dirs, allowed_only) and returns Sections.
+CHECKS: Dict[str, Callable[..., List[Section]]] = {
+    "user": lambda home, signer, app_dirs, allowed_only: [
+        user_section(home, signer, app_dirs, allowed_only)],
+}
+
+
+def real_home(environ: Mapping[str, str] = os.environ,
+              euid: Optional[int] = None,
+              getpwnam: Callable = pwd.getpwnam) -> str:
+    """The invoking user's home folder, even when run with sudo."""
+    if euid is None:
+        euid = os.geteuid()
+    sudo_user = environ.get("SUDO_USER")
+    if euid == 0 and sudo_user:
+        return getpwnam(sudo_user).pw_dir
+    return os.path.expanduser("~")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tccaudit",
+        description="List and explain macOS privacy (TCC) grants (read-only).")
+    parser.add_argument("--brief", action="store_true",
+                        help="hide the explanation under each section")
+    parser.add_argument("--json", action="store_true",
+                        help="print machine-readable JSON instead of text")
+    parser.add_argument("--only", choices=sorted(CHECKS),
+                        help="read just one database")
+    parser.add_argument("--allowed-only", action="store_true",
+                        help="hide denied entries")
+    return parser
+
+
+def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
+         signer: Callable = check_signature,
+         app_dirs: Optional[List[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    if home is None:
+        home = real_home()
+
+    names = [args.only] if args.only else sorted(CHECKS)
+    sections: List[Section] = []
+    for name in names:
+        sections.extend(CHECKS[name](home, signer, app_dirs, args.allowed_only))
+
+    print(to_json(sections) if args.json else format_text(sections, brief=args.brief))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

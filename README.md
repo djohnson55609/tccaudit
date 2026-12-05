@@ -13,7 +13,16 @@ Terminal, then added to the tool. It's the companion to `pershunt`: pershunt
 shows what starts automatically, tccaudit shows what those programs are
 allowed to do.
 
-**Status:** Lesson 1 in progress.
+**Status:** Lesson 1 done.
+
+| Lesson | Topic | Status |
+|--------|-------|--------|
+| 1 | The user TCC database; Full Disk Access | done |
+| 2 | The system database; what each service protects | |
+| 3 | Code requirements: grants tied to signatures | |
+| 4 | Automation (Apple Events) | |
+| 5 | Inheritance and the attacker's view | |
+| 6 | Snapshots and diff | |
 
 ## Requirement: Full Disk Access
 
@@ -26,8 +35,61 @@ inherits Full Disk Access. `tccaudit` flags this grant like any other.
 ## Usage
 
 ```bash
-python3 tccaudit.py
+python3 tccaudit.py                 # every grant, with explanations
+python3 tccaudit.py --brief         # hide the explanations
+python3 tccaudit.py --json          # machine-readable output
+python3 tccaudit.py --allowed-only  # hide denied entries
+python3 tccaudit.py --only user     # just the user database
 ```
+
+Without Full Disk Access the section reads `skipped: … grant Full Disk Access
+to your terminal …` instead of failing. A misspelled or absent database says
+`not found` instead, so the two causes can't be confused.
+
+Sample output (placeholder data):
+
+```
+== Your privacy grants (user database) ==
+  Your answers to privacy prompts, stored in ~/Library/Application
+  Support/com.apple.TCC/TCC.db: camera, microphone, ...
+
+  Downloads folder  (kTCCServiceSystemPolicyDownloadsFolder, medium risk)
+    client:    com.example.editor (bundle id)
+    status:    allowed, answered the prompt
+    changed:   2026-12-03 21:08
+    app:       /Applications/Example Editor.app
+    signature: developer (Developer ID Application: Example Corp (ABCDE12345))
+
+  Camera  (kTCCServiceCamera, medium risk)
+    client:    /Users/alice/.cache/helper (path)
+    status:    allowed, answered the prompt
+    signature: adhoc
+    ! ad-hoc signed client
+    ! client in hidden folder
+
+2 grants (2 allowed), 1 flagged. Flags are hints, not verdicts.
+```
+
+### What it shows for each grant
+
+- **The permission** in plain words, its raw TCC name, and a risk tier:
+  `high` (control of the Mac: Full Disk Access, Accessibility, Screen
+  Recording, Input Monitoring, Automation, …), `medium` (personal data and
+  devices), `low`, or `internal` (Apple plumbing System Settings never shows).
+  High risk first, internal last.
+- **Client**: the bundle ID or program path the grant belongs to, and the app
+  found on disk for it (searched in `/Applications`, `/System/Applications`,
+  their `Utilities` folders, and `~/Applications`).
+- **Status**: `allowed`/`denied` and why (`answered the prompt`, `set in
+  System Settings`). Only numbers confirmed by observation are translated;
+  others print as `value N` / `reason N`.
+- **Signature** of the client: `apple`, `developer` (with signer), `adhoc`,
+  `unsigned`, `missing`, `unknown`, or `not found` (no app found for the
+  bundle ID: usually an Apple daemon; Lesson 3 tells these apart from deleted
+  apps).
+- **Flags** (allowed grants only; a denial is good news): ad-hoc signed or
+  unsigned client, client in a temporary/shared folder, client in a hidden
+  folder.
 
 ## Tests
 
