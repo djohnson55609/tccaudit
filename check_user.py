@@ -28,6 +28,11 @@ FLAG_ORPHAN = ("no app with this bundle ID found (searched the Applications fold
                "by a deleted app")
 FLAG_ORPHAN_PATH = "the program this grant names no longer exists: a grant left behind"
 FLAG_BROKEN = "the app's signature is broken: it was modified after it was signed"
+FLAG_TARGET_MISMATCH = ("the app being controlled doesn't satisfy the requirement "
+                        "stored for it: replaced, re-signed, or a different app "
+                        "using the same bundle ID")
+
+AUTOMATION = "kTCCServiceAppleEvents"
 
 NOT_FOUND = "not found"
 APPLE_COMPONENT = "apple (system component)"
@@ -148,6 +153,42 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
                                                      nested_dirs))
         return nested[0].get(bundle, "")
 
+    def requirement_of(blob) -> str:
+        key = bytes(blob) if isinstance(blob, (bytes, bytearray, memoryview)) else b""
+        if key not in decoded:
+            decoded[key] = csreq.decode(key, runner)
+        return decoded[key]
+
+    def better_copy(bundle: str, path: str, requirement: str) -> str:
+        """Two apps can share a bundle ID: another copy that matches, or ""."""
+        for alt in [nested_for(bundle)] + spotlight_for(bundle):
+            if alt and alt != path and verify(alt, requirement) == csreq.MATCHES:
+                return alt
+        return ""
+
+    def check_target(g: Grant, row: dict) -> None:
+        """Lesson 4: find the controlled app and check it like a client."""
+        if row.get("indirect_object_identifier_type") != 0:
+            g.target_check = csreq.UNKNOWN     # not a bundle ID: can't look it up
+            return
+        g.target_requirement = requirement_of(row.get("indirect_object_code_identity"))
+        g.target_path = index.get(g.target, "")
+        if not g.target_path and g.target_requirement and \
+                not csreq.is_apple(g.target_requirement):
+            g.target_path = nested_for(g.target)
+            if not g.target_path:
+                found = spotlight_for(g.target)
+                g.target_path = found[0] if found else ""
+        if not g.target_path:
+            g.target_check = (csreq.APP_NOT_FOUND if g.target_requirement
+                              else csreq.NO_REQUIREMENT)
+            return
+        g.target_check = verify(g.target_path, g.target_requirement)
+        if g.target_check == csreq.MISMATCH:
+            alt = better_copy(g.target, g.target_path, g.target_requirement)
+            if alt:
+                g.target_path, g.target_check = alt, csreq.MATCHES
+
     grants = []
     for row in rows:
         service = str(row["service"])
@@ -169,11 +210,7 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
         )
 
         # Lesson 3: the stored requirement says which code the grant is for.
-        blob = row.get("csreq")
-        key = bytes(blob) if isinstance(blob, (bytes, bytearray, memoryview)) else b""
-        if key not in decoded:
-            decoded[key] = csreq.decode(key, runner)
-        g.requirement = decoded[key]
+        g.requirement = requirement_of(row.get("csreq"))
         apple = csreq.is_apple(g.requirement)
 
         if not g.client_path and client_type == 0 and g.requirement and not apple:
@@ -191,16 +228,12 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
             else:
                 g.requirement_check = verify(g.client_path, g.requirement)
             if g.requirement_check == csreq.MISMATCH and client_type == 0:
-                # Two apps can share a bundle ID: try the other copies before
-                # blaming the first one we found.
-                others = [nested_for(client)] + spotlight_for(client)
-                for alt in others:
-                    if alt and alt != g.client_path and \
-                            verify(alt, g.requirement) == csreq.MATCHES:
-                        g.client_path = alt
-                        g.signature, g.signer = sign(alt)
-                        g.requirement_check = csreq.MATCHES
-                        break
+                # Try the other copies before blaming the first one we found.
+                alt = better_copy(client, g.client_path, g.requirement)
+                if alt:
+                    g.client_path = alt
+                    g.signature, g.signer = sign(alt)
+                    g.requirement_check = csreq.MATCHES
         elif apple:
             # Apple's own daemons and services have no app folder.
             g.signature = APPLE_COMPONENT
@@ -209,6 +242,9 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
             g.signature = NOT_FOUND
             g.requirement_check = (csreq.APP_NOT_FOUND if g.requirement
                                    else csreq.NO_REQUIREMENT)
+
+        if service == AUTOMATION and g.target:
+            check_target(g, row)
 
         # A denial is good news: never flag it.
         if services.is_allowed(row["auth_value"]):
@@ -220,6 +256,8 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
                 g.flags.append(FLAG_REQ_MISMATCH)
             elif g.requirement_check == csreq.BROKEN:
                 g.flags.append(FLAG_BROKEN)
+            if g.target_check == csreq.MISMATCH:
+                g.flags.append(FLAG_TARGET_MISMATCH)
             # Orphan only when we can judge: a bundle ID with a non-Apple
             # requirement and no bundle anywhere, or a path client whose file
             # is gone. A bundle ID with no requirement could be anything.

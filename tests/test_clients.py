@@ -68,6 +68,11 @@ class AppIndexTests(unittest.TestCase):
         self.assertIn("/System/Applications/Utilities", dirs)
         self.assertIn("/Users/alice/Applications", dirs)
 
+    def test_default_dirs_include_core_services(self):
+        # Finder and System Events live here: Lesson 4's Automation targets.
+        self.assertIn("/System/Library/CoreServices",
+                      clients.default_app_dirs("/Users/alice"))
+
 
 class FindElsewhereTests(unittest.TestCase):
     def setUp(self):

@@ -14,7 +14,8 @@ class Grant:
     risk: str = ""           # "high", "medium", "low" or "internal"
     client: str = ""         # bundle ID or path, as stored
     client_type: str = ""    # "bundle id", "path", or "type N"
-    target: str = ""         # the controlled app, for Automation (Lesson 4)
+    target: str = ""         # the controlled app (Automation), or another
+                             # object some services name (e.g. File Provider)
     allowed: str = ""        # "allowed", "denied", or "value N"
     reason: str = ""         # why, e.g. "answered the prompt", or "reason N"
     last_modified: str = ""  # local time, "YYYY-MM-DD HH:MM"
@@ -24,6 +25,9 @@ class Grant:
     requirement: str = ""    # the grant's stored code requirement, as text
     requirement_check: str = ""  # matches / does not match / no requirement
                                  # stored / app not found / unknown (Lesson 3)
+    target_path: str = ""    # Automation: where the controlled app is (Lesson 4)
+    target_requirement: str = ""  # its stored requirement, as text
+    target_check: str = ""   # same values as requirement_check; "" if not an app
     flags: List[str] = field(default_factory=list)
     error: str = ""          # set when the row couldn't be understood
 

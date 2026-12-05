@@ -16,6 +16,8 @@ def type_name(client_type) -> str:
 def default_app_dirs(home: str) -> List[str]:
     return ["/Applications", "/Applications/Utilities",
             "/System/Applications", "/System/Applications/Utilities",
+            # Finder and System Events, common Automation targets (Lesson 4)
+            "/System/Library/CoreServices",
             os.path.join(home, "Applications")]
 
 

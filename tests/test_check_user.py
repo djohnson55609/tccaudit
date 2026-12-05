@@ -231,13 +231,19 @@ BLOB_OTHER = b"\xfa\xde\x0c\x00other"
 DEV_REQ = 'identifier "com.example.app" and anchor apple generic'
 APPLE_REQ = 'identifier "com.apple.daemon" and anchor apple'
 OTHER_REQ = 'cdhash H"00"'
+BLOB_TARGET = b"\xfa\xde\x0c\x00target"
+BLOB_FINDER = b"\xfa\xde\x0c\x00finder"
+TARGET_REQ = 'identifier "com.example.target" and anchor apple generic'
+FINDER_REQ = 'identifier "com.apple.finder" and anchor apple'
+TARGET_APP = "/Applications/Target.app"
 
 
 class ToolRunner:
     """Fakes csreq, codesign --verify and mdfind; records every call."""
 
     def __init__(self, verify=None, mdfind=""):
-        self.decode = {BLOB_DEV: DEV_REQ, BLOB_APPLE: APPLE_REQ, BLOB_OTHER: OTHER_REQ}
+        self.decode = {BLOB_DEV: DEV_REQ, BLOB_APPLE: APPLE_REQ, BLOB_OTHER: OTHER_REQ,
+                       BLOB_TARGET: TARGET_REQ, BLOB_FINDER: FINDER_REQ}
         self.verify = verify or {}      # (path, requirement) -> exit code
         self.mdfind = mdfind
         self.calls = []
@@ -454,3 +460,137 @@ class UserSectionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def automation(**kw):
+    """An allowed Automation row: com.example.app controls com.example.target."""
+    base = dict(service="kTCCServiceAppleEvents", csreq=BLOB_DEV,
+                indirect_object_identifier="com.example.target",
+                indirect_object_identifier_type=0,
+                indirect_object_code_identity=BLOB_TARGET)
+    base.update(kw)
+    return row(**base)
+
+
+class AutomationTargetTests(unittest.TestCase):
+    """Lesson 4: the controlled app is found and checked like the client."""
+
+    INDEX = {"com.example.app": APP, "com.example.target": TARGET_APP}
+
+    def grants(self, rows, runner, index=None):
+        return check_user.rows_to_grants(
+            rows, "user", FakeSigner(), self.INDEX if index is None else index,
+            runner=runner, nested_dirs=())
+
+    def test_target_found_and_matches(self):
+        g = self.grants([automation()], ToolRunner())[0]
+        self.assertEqual(g.target, "com.example.target")
+        self.assertEqual(g.target_path, TARGET_APP)
+        self.assertEqual(g.target_requirement, TARGET_REQ)
+        self.assertEqual(g.target_check, "matches")
+        self.assertNotIn(check_user.FLAG_TARGET_MISMATCH, g.flags)
+
+    def test_target_mismatch_flagged(self):
+        g = self.grants([automation()],
+                        ToolRunner(verify={(TARGET_APP, TARGET_REQ): 3}))[0]
+        self.assertEqual(g.target_check, "does not match")
+        self.assertIn(check_user.FLAG_TARGET_MISMATCH, g.flags)
+        # The controlling app still matches its own requirement.
+        self.assertEqual(g.requirement_check, "matches")
+        self.assertNotIn(check_user.FLAG_REQ_MISMATCH, g.flags)
+
+    def test_target_mismatch_denied_not_flagged(self):
+        g = self.grants([automation(auth_value=0)],
+                        ToolRunner(verify={(TARGET_APP, TARGET_REQ): 3}))[0]
+        self.assertEqual(g.target_check, "does not match")
+        self.assertEqual(g.flags, [])
+
+    def test_target_mismatch_tries_other_copies(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        other = os.path.join(tmp.name, "Target.app")
+        os.mkdir(other)
+        runner = ToolRunner(verify={(TARGET_APP, TARGET_REQ): 3, (other, TARGET_REQ): 0},
+                            mdfind=TARGET_APP + "\n" + other + "\n")
+        g = self.grants([automation()], runner)[0]
+        self.assertEqual(g.target_path, other)
+        self.assertEqual(g.target_check, "matches")
+        self.assertNotIn(check_user.FLAG_TARGET_MISMATCH, g.flags)
+
+    def test_apple_target_not_on_disk(self):
+        runner = ToolRunner(mdfind="")
+        g = self.grants([automation(indirect_object_identifier="com.apple.finder",
+                                    indirect_object_code_identity=BLOB_FINDER)], runner)[0]
+        self.assertEqual(g.target_requirement, FINDER_REQ)
+        self.assertEqual(g.target_path, "")
+        self.assertEqual(g.target_check, "app not found")
+        self.assertNotIn("mdfind", runner.calls)
+        self.assertNotIn(check_user.FLAG_TARGET_MISMATCH, g.flags)
+
+    def test_apple_target_on_disk_checked(self):
+        finder = "/System/Library/CoreServices/Finder.app"
+        index = dict(self.INDEX, **{"com.apple.finder": finder})
+        g = self.grants([automation(indirect_object_identifier="com.apple.finder",
+                                    indirect_object_code_identity=BLOB_FINDER)],
+                        ToolRunner(), index=index)[0]
+        self.assertEqual(g.target_path, finder)
+        self.assertEqual(g.target_check, "matches")
+
+    def test_missing_target_found_with_spotlight(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        elsewhere = os.path.join(tmp.name, "Target.app")
+        os.mkdir(elsewhere)
+        g = self.grants([automation()], ToolRunner(mdfind=elsewhere + "\n"),
+                        index={"com.example.app": APP})[0]
+        self.assertEqual(g.target_path, elsewhere)
+        self.assertEqual(g.target_check, "matches")
+
+    def test_missing_target_reported_not_flagged(self):
+        # A grant to control an app that's gone can't be used: report, don't flag.
+        g = self.grants([automation()], ToolRunner(mdfind=""),
+                        index={"com.example.app": APP})[0]
+        self.assertEqual(g.target_check, "app not found")
+        self.assertEqual([f for f in g.flags if "target" in f or "controlled" in f], [])
+
+    def test_target_without_requirement(self):
+        g = self.grants([automation(indirect_object_code_identity=None)], ToolRunner())[0]
+        self.assertEqual(g.target_path, TARGET_APP)
+        self.assertEqual(g.target_check, "no requirement stored")
+
+    def test_target_type_not_bundle_id_left_alone(self):
+        runner = ToolRunner()
+        g = self.grants([automation(csreq=None, indirect_object_identifier_type=3)], runner)[0]
+        self.assertEqual(g.target, "com.example.target")
+        self.assertEqual(g.target_path, "")
+        self.assertEqual(g.target_check, "unknown")
+        self.assertEqual(runner.calls, [])
+
+    def test_file_provider_object_not_treated_as_app(self):
+        runner = ToolRunner()
+        g = self.grants([row(service="kTCCServiceFileProviderDomain",
+                             indirect_object_identifier="com.example.target",
+                             indirect_object_identifier_type=3,
+                             indirect_object_code_identity=BLOB_TARGET)], runner)[0]
+        self.assertEqual(g.target, "com.example.target")
+        self.assertEqual(g.target_path, "")
+        self.assertEqual(g.target_requirement, "")
+        self.assertEqual(g.target_check, "")
+        self.assertEqual(runner.calls, [])
+
+    def test_unused_target_untouched(self):
+        g = self.grants([automation(indirect_object_identifier="UNUSED",
+                                    indirect_object_code_identity=None)], ToolRunner())[0]
+        self.assertEqual((g.target, g.target_path, g.target_check), ("", "", ""))
+
+    def test_requirements_decoded_once_across_rows(self):
+        runner = ToolRunner()
+        self.grants([automation(), automation(client="com.example.other")], runner)
+        self.assertEqual(runner.calls.count("csreq"), 2)      # BLOB_DEV, BLOB_TARGET
+
+    def test_client_and_target_same_app_checked_separately(self):
+        # An app controlling itself: same path, two different requirements.
+        runner = ToolRunner(verify={(APP, TARGET_REQ): 3})
+        g = self.grants([automation(indirect_object_identifier="com.example.app")], runner)[0]
+        self.assertEqual(g.requirement_check, "matches")
+        self.assertEqual(g.target_check, "does not match")
