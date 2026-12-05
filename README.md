@@ -13,12 +13,12 @@ Terminal, then added to the tool. It's the companion to `pershunt`: pershunt
 shows what starts automatically, tccaudit shows what those programs are
 allowed to do.
 
-**Status:** Lesson 1 done.
+**Status:** Lesson 2 in progress.
 
 | Lesson | Topic | Status |
 |--------|-------|--------|
 | 1 | The user TCC database; Full Disk Access | done |
-| 2 | The system database; what each service protects | |
+| 2 | The system database; what each service protects | in progress |
 | 3 | Code requirements: grants tied to signatures | |
 | 4 | Automation (Apple Events) | |
 | 5 | Inheritance and the attacker's view | |
@@ -41,6 +41,7 @@ python3 tccaudit.py --brief         # hide the explanations
 python3 tccaudit.py --json          # machine-readable output
 python3 tccaudit.py --allowed-only  # hide denied entries
 python3 tccaudit.py --only user     # just the user database
+python3 tccaudit.py --only system   # just the system database
 ```
 
 Without Full Disk Access the section reads `skipped: … grant Full Disk Access
@@ -94,12 +95,47 @@ Sample output (placeholder data):
 - **Flags** (allowed grants only; a denial is good news): ad-hoc signed or
   unsigned client, client in a temporary/shared folder (including the
   per-user `$TMPDIR` under `/var/folders`; case-insensitive), client in a
-  hidden folder.
+  hidden folder. And (Lesson 2), for high-risk grants: **a terminal holds
+  this** (Terminal, iTerm2, Warp, Ghostty, kitty, Alacritty, WezTerm), **a
+  script interpreter holds this** (`bash`, `zsh`, `python3`, `osascript`,
+  `node`, … as a path client), and **remote login (SSH) sessions inherit
+  this grant** (`/usr/libexec/sshd-keygen-wrapper`, which macOS adds to Full
+  Disk Access when Remote Login's "Allow full disk access for remote users"
+  is on). Whatever these start inherits the grant.
 
 "Read-only" means the database contents: it is opened with SQLite's
 `mode=ro` and never copied. If macOS keeps the live database in WAL mode,
 SQLite still records its read position in the shared-memory `TCC.db-shm`
 file, as any reader does.
+
+## Sections
+
+| Section | Database | Holds |
+|---------|----------|-------|
+| Your privacy grants | `~/Library/Application Support/com.apple.TCC/TCC.db` | camera, microphone, folders, Photos, Contacts, Automation, … |
+| Machine-wide grants | `/Library/Application Support/com.apple.TCC/TCC.db` | Full Disk Access, Accessibility, Screen Recording, Input Monitoring, Developer Tools, Endpoint Security |
+
+Each section is read independently: if one can't be read, it says why and the
+other still prints. Neither needs `sudo`.
+
+## Labs
+
+```bash
+lab/plant_screen_recording.sh    # Lesson 2: ask for Screen Recording for Terminal
+lab/cleanup_screen_recording.sh  # Lesson 2: reset it and remove the lab files
+```
+
+Safety rules:
+
+- Labs never write to a TCC database. A grant is created only by a real
+  macOS prompt and your own switch in System Settings, and removed with
+  `tccutil reset SERVICE BUNDLE_ID`, always with the bundle ID.
+- The plant script refuses if Terminal already has a Screen Recording entry,
+  so cleanup can never remove a grant you had before the lab. It writes a
+  marker file; cleanup refuses to reset anything without it.
+- Cleanup deletes only the files the lab made, by name, and removes
+  `~/tccaudit-lab` only if it's then empty.
+- Both refuse to run as root.
 
 ## Tests
 
