@@ -84,3 +84,26 @@ def read_access(path: str, connect: Callable = sqlite3.connect,
     finally:
         if conn is not None:
             conn.close()
+
+
+REDIRECT_WHY = ("the database read here may not be the one macOS uses "
+                "(old TCC bypasses redirected it this way)")
+
+
+def redirect_notes(db_path: str, islink: Callable = os.path.islink,
+                   ismount: Callable = os.path.ismount) -> List[str]:
+    """Lesson 5: is the database, or a folder above it up to Library,
+    a symlink or a mount point? Only reads file metadata."""
+    tcc = os.path.dirname(db_path)
+    support = os.path.dirname(tcc)
+    library = os.path.dirname(support)
+    notes = []
+    for path in (db_path, tcc, support, library):
+        try:
+            if islink(path):
+                notes.append("{} is a symlink: {}".format(path, REDIRECT_WHY))
+            elif path != db_path and ismount(path):
+                notes.append("{} is a mount point: {}".format(path, REDIRECT_WHY))
+        except (OSError, ValueError):
+            pass
+    return notes

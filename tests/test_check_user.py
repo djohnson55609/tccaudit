@@ -4,7 +4,22 @@ import tempfile
 import unittest
 
 import check_user
+import electron
+from signing import CodeTraits
 from tests.helpers import make_db
+
+
+_real_code_traits = check_user.code_traits
+
+
+def setUpModule():
+    # Tests here pass fake signers but often the real runner: make sure no
+    # test can reach the real codesign through code_traits by accident.
+    check_user.code_traits = lambda path, runner=None: CodeTraits()
+
+
+def tearDownModule():
+    check_user.code_traits = _real_code_traits
 
 APP = "/Applications/Example.app"
 
@@ -678,6 +693,254 @@ class AutomationRiskAndFlagTests(unittest.TestCase):
         self.assertEqual(g.target_check, "signature broken")
         self.assertIn(check_user.FLAG_TARGET_BROKEN, g.flags)
         self.assertNotIn(check_user.FLAG_BROKEN, g.flags)   # the client is fine
+
+
+FDA = "kTCCServiceSystemPolicyAllFiles"
+DYLD = "com.apple.security.cs.allow-dyld-environment-variables"
+NO_LV = "com.apple.security.cs.disable-library-validation"
+TASK = "com.apple.security.get-task-allow"
+JIT = "com.apple.security.cs.allow-jit"
+CODE_APP = "/Applications/Code.app"
+
+
+class FakeTraits:
+    def __init__(self, by_path=None, default=None):
+        self.by_path = by_path or {}
+        self.default = default or CodeTraits(runtime=True, entitlements=frozenset())
+        self.calls = []
+
+    def __call__(self, path):
+        self.calls.append(path)
+        return self.by_path.get(path, self.default)
+
+
+class FakeElectron:
+    """(is it Electron, its fuses) per outer app path."""
+
+    def __init__(self, by_app=None):
+        self.by_app = by_app or {}
+        self.calls = []
+
+    def __call__(self, app):
+        self.calls.append(app)
+        return self.by_app.get(app, (False, None))
+
+
+def fuses(run_as_node=False, inspect=False, node_options=False):
+    return electron.Fuses(run_as_node=run_as_node, node_options=node_options,
+                          node_cli_inspect=inspect)
+
+
+class BorrowableTests(unittest.TestCase):
+    """Lesson 5: high-risk grants held by apps that let other code in."""
+
+    def grants(self, rows, traits=None, electron_info=None, signer=None, index=None):
+        self.traits = traits or FakeTraits()
+        self.electron = electron_info or FakeElectron()
+        return check_user.rows_to_grants(
+            rows, "user", signer or FakeSigner(),
+            {"com.example.app": APP} if index is None else index,
+            traits=self.traits, electron_info=self.electron)
+
+    def one(self, traits=None, electron_info=None, signer=None, index=None, **kw):
+        kw.setdefault("service", FDA)
+        return self.grants([row(**kw)], traits, electron_info, signer, index)[0]
+
+    def test_no_hardened_runtime_flagged(self):
+        g = self.one(FakeTraits(default=CodeTraits(runtime=False, entitlements=frozenset())))
+        self.assertIn(check_user.FLAG_NO_RUNTIME, g.flags)
+        self.assertIs(g.runtime, False)
+
+    def test_hardened_runtime_not_flagged(self):
+        g = self.one()
+        self.assertEqual(g.flags, [])
+        self.assertIs(g.runtime, True)
+
+    def test_unknown_runtime_not_flagged(self):
+        g = self.one(FakeTraits(default=CodeTraits()))
+        self.assertEqual(g.flags, [])
+        self.assertIsNone(g.runtime)
+
+    def test_apple_signed_never_checked(self):
+        g = self.one(signer=FakeSigner({APP: ("apple", "Software Signing")}))
+        self.assertEqual(self.traits.calls, [])
+        self.assertEqual(self.electron.calls, [])
+        self.assertNotIn(check_user.FLAG_NO_RUNTIME, g.flags)
+        self.assertIsNone(g.runtime)
+
+    def test_client_not_on_disk_not_checked(self):
+        self.one(client="com.example.gone")
+        self.assertEqual(self.traits.calls, [])
+
+    def test_adhoc_without_runtime_gets_both(self):
+        g = self.one(FakeTraits(default=CodeTraits(runtime=False, entitlements=frozenset())),
+                     signer=FakeSigner({APP: ("adhoc", "")}))
+        self.assertIn(check_user.FLAG_ADHOC, g.flags)
+        self.assertIn(check_user.FLAG_NO_RUNTIME, g.flags)
+
+    def test_unsigned_has_no_runtime_line_so_no_extra_flag(self):
+        g = self.one(FakeTraits(default=CodeTraits()),
+                     signer=FakeSigner({APP: ("unsigned", "")}))
+        self.assertEqual(g.flags, [check_user.FLAG_UNSIGNED])
+
+    def test_risky_entitlements_flagged(self):
+        for ent, flag in ((DYLD, check_user.FLAG_DYLD_ENV),
+                          (NO_LV, check_user.FLAG_NO_LIB_VALIDATION),
+                          (TASK, check_user.FLAG_DEBUGGABLE)):
+            g = self.one(FakeTraits(default=CodeTraits(runtime=True,
+                                                       entitlements=frozenset([ent]))))
+            self.assertEqual(g.flags, [flag], ent)
+
+    def test_allow_jit_alone_not_flagged_but_shown(self):
+        g = self.one(FakeTraits(default=CodeTraits(
+            runtime=True, entitlements=frozenset([JIT, "com.apple.security.device.camera"]))))
+        self.assertEqual(g.flags, [])
+        self.assertEqual(g.entitlements, ["allow-jit"])
+
+    def test_entitlements_shown_short_and_sorted(self):
+        g = self.one(FakeTraits(default=CodeTraits(
+            runtime=True, entitlements=frozenset([TASK, JIT, DYLD]))))
+        self.assertEqual(g.entitlements,
+                         ["allow-dyld-environment-variables", "allow-jit", "get-task-allow"])
+
+    def test_unknown_entitlements_not_flagged(self):
+        g = self.one(FakeTraits(default=CodeTraits(runtime=True, entitlements=None)))
+        self.assertEqual(g.flags, [])
+
+    def test_medium_risk_not_checked(self):
+        g = self.one(service="kTCCServiceCamera")
+        self.assertEqual(self.traits.calls, [])
+        self.assertEqual(self.electron.calls, [])
+        self.assertIsNone(g.runtime)
+
+    def test_denied_not_checked(self):
+        g = self.one(auth_value=0)
+        self.assertEqual(self.traits.calls, [])
+        self.assertEqual(g.flags, [])
+
+    def test_checked_once_per_path(self):
+        self.grants([row(service=FDA), row(service="kTCCServiceAccessibility")])
+        self.assertEqual(self.traits.calls, [APP])
+        self.assertEqual(self.electron.calls, [APP])
+
+    def test_low_risk_automation_target_still_high_client(self):
+        # Automation of an ordinary app is medium: not checked.
+        self.one(service="kTCCServiceAppleEvents",
+                 indirect_object_identifier="com.example.notes",
+                 indirect_object_identifier_type=0)
+        self.assertEqual(self.traits.calls, [])
+
+    # Electron
+
+    def electron_grant(self, info, **kw):
+        kw.setdefault("client", "com.microsoft.code")
+        return self.one(electron_info=FakeElectron({CODE_APP: info}),
+                        index={"com.microsoft.code": CODE_APP}, **kw)
+
+    def test_run_as_node_flagged(self):
+        g = self.electron_grant((True, fuses(run_as_node=True)))
+        self.assertEqual(g.flags, [check_user.FLAG_ELECTRON_NODE])
+        self.assertEqual(g.electron, {"run_as_node": True, "node_options": False,
+                                      "node_cli_inspect": False})
+
+    def test_inspect_flagged(self):
+        g = self.electron_grant((True, fuses(inspect=True)))
+        self.assertEqual(g.flags, [check_user.FLAG_ELECTRON_INSPECT])
+
+    def test_both_on_both_flagged(self):
+        g = self.electron_grant((True, fuses(run_as_node=True, inspect=True)))
+        self.assertEqual(g.flags, [check_user.FLAG_ELECTRON_NODE,
+                                   check_user.FLAG_ELECTRON_INSPECT])
+
+    def test_node_options_alone_not_flagged(self):
+        # Packaged Electron apps ignore all but two harmless NODE_OPTIONS.
+        g = self.electron_grant((True, fuses(node_options=True)))
+        self.assertEqual(g.flags, [])
+
+    def test_fuses_off_not_flagged(self):
+        self.assertEqual(self.electron_grant((True, fuses())).flags, [])
+
+    def test_unreadable_fuses_get_a_soft_hint(self):
+        g = self.electron_grant((True, None))
+        self.assertEqual(g.flags, [check_user.FLAG_ELECTRON_UNKNOWN])
+        self.assertEqual(g.electron, {"run_as_node": None, "node_options": None,
+                                      "node_cli_inspect": None})
+
+    def test_one_unknown_fuse_gets_the_soft_hint(self):
+        g = self.electron_grant((True, fuses(inspect=None)))
+        self.assertEqual(g.flags, [check_user.FLAG_ELECTRON_UNKNOWN])
+
+    def test_a_definite_flag_replaces_the_hint(self):
+        g = self.electron_grant((True, fuses(run_as_node=True, inspect=None)))
+        self.assertEqual(g.flags, [check_user.FLAG_ELECTRON_NODE])
+
+    def test_not_electron(self):
+        g = self.electron_grant((False, None))
+        self.assertEqual(g.flags, [])
+        self.assertEqual(g.electron, {})
+
+    def test_path_client_inside_an_app_checks_the_outer_app(self):
+        binary = CODE_APP + "/Contents/MacOS/Electron"
+        info = FakeElectron({CODE_APP: (True, fuses(run_as_node=True))})
+        g = self.grants([row(service=FDA, client=binary, client_type=1)],
+                        electron_info=info, index={})[0]
+        self.assertEqual(info.calls, [CODE_APP])
+        self.assertIn(check_user.FLAG_ELECTRON_NODE, g.flags)
+
+    def test_plain_program_not_checked_for_electron(self):
+        g = self.grants([row(service=FDA, client="/usr/local/bin/tool", client_type=1)],
+                        index={})[0]
+        self.assertEqual(self.electron.calls, [])
+        self.assertEqual(g.electron, {})
+
+
+class DefaultTraitsTests(unittest.TestCase):
+    def test_default_uses_the_runner(self):
+        # Without a traits argument, code_traits gets rows_to_grants' runner.
+        seen = []
+        check_user.code_traits = lambda path, runner=None: seen.append((path, runner)) \
+            or CodeTraits()
+        try:
+            def runner(args, input_bytes=None):
+                return 0, ""
+            check_user.rows_to_grants([row(service=FDA)], "user", FakeSigner(),
+                                      {"com.example.app": APP}, runner=runner,
+                                      electron_info=FakeElectron())
+        finally:
+            check_user.code_traits = lambda path, runner=None: CodeTraits()
+        self.assertEqual(seen, [(APP, runner)])
+
+
+class RedirectNoteTests(unittest.TestCase):
+    """Lesson 5: a symlinked or mounted TCC folder means a different database."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = tmp.name
+
+    def test_notes_reach_the_section_even_when_skipped(self):
+        real = os.path.join(self.home, "elsewhere")
+        os.makedirs(real)
+        os.makedirs(os.path.join(self.home, "Library", "Application Support"))
+        os.symlink(real, os.path.join(self.home, "Library", "Application Support",
+                                      "com.apple.TCC"))
+
+        def reader(path):
+            raise check_user.TCCDBError("not found: " + path)
+        s = check_user.user_section(self.home, signer=FakeSigner(), app_dirs=[],
+                                    reader=reader)
+        self.assertTrue(s.skipped)
+        self.assertEqual(len(s.notes), 1)
+        self.assertIn("com.apple.TCC", s.notes[0])
+        self.assertIn("symlink", s.notes[0])
+
+    def test_no_notes_normally(self):
+        os.makedirs(os.path.join(self.home, "Library", "Application Support",
+                                 "com.apple.TCC"))
+        s = check_user.user_section(self.home, signer=FakeSigner(), app_dirs=[],
+                                    reader=lambda path: [])
+        self.assertEqual(s.notes, [])
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 import json
 import textwrap
-from typing import List
+from typing import List, Sequence
 
 from finding import Grant, Section
 
@@ -24,6 +24,18 @@ def _clean(text: str) -> str:
         ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii")
         for ch in str(text)
     )
+
+
+_FUSES = (("run_as_node", "RunAsNode"), ("node_options", "NodeOptions"),
+          ("node_cli_inspect", "NodeCliInspect"))
+_FUSE_WORDS = {True: "on", False: "off", None: "unknown"}
+
+INHERITED_TITLE = "What runs with borrowed grants"
+INHERITED_EXPLANATION = (
+    "TCC checks the app responsible for a program, and a terminal is "
+    "responsible for everything started in it. So every script, installer "
+    "and tool you run there gets these, without being asked."
+)
 
 
 def _format_grant(g: Grant) -> List[str]:
@@ -52,13 +64,22 @@ def _format_grant(g: Grant) -> List[str]:
         lines.append("    target requirement: " + _clean(g.target_requirement))
     if g.target_check:
         lines.append("    target check: " + _clean(g.target_check))
+    if g.runtime is not None:
+        lines.append("    runtime:   " + ("hardened" if g.runtime else "not hardened"))
+    if g.entitlements:
+        lines.append("    entitlements: " + _clean(", ".join(g.entitlements)))
+    if g.electron:
+        lines.append("    electron:  " + ", ".join(
+            "{} {}".format(name, _FUSE_WORDS[g.electron.get(key)])
+            for key, name in _FUSES))
     if g.error:
         lines.append("    error: " + _clean(g.error))
     lines.extend("    ! " + _clean(flag) for flag in g.flags)
     return lines
 
 
-def format_text(sections: List[Section], brief: bool = False) -> str:
+def format_text(sections: List[Section], brief: bool = False,
+                inherited: Sequence[str] = ()) -> str:
     lines = []
     total = allowed = flagged = 0
     for s in sections:
@@ -66,6 +87,7 @@ def format_text(sections: List[Section], brief: bool = False) -> str:
         if not brief:
             lines.extend(textwrap.wrap(s.explanation, WIDTH,
                                        initial_indent="  ", subsequent_indent="  "))
+        lines.extend("  ! " + _clean(note) for note in s.notes)
         lines.append("")
         if s.skipped:
             lines.append("  skipped: " + _clean(s.skipped))
@@ -79,6 +101,15 @@ def format_text(sections: List[Section], brief: bool = False) -> str:
             flagged += 1 if g.flags else 0
         if s.skipped or not s.grants:
             lines.append("")
+    if inherited and not brief:
+        lines.append("== {} ==".format(INHERITED_TITLE))
+        lines.extend(textwrap.wrap(INHERITED_EXPLANATION, WIDTH,
+                                   initial_indent="  ", subsequent_indent="  "))
+        lines.append("")
+        for line in inherited:
+            lines.extend(textwrap.wrap(_clean(line), WIDTH,
+                                       initial_indent="  ", subsequent_indent="    "))
+        lines.append("")
     lines.append("{} ({} allowed), {} flagged. Flags are hints, not verdicts.".format(
         _plural(total, "grant"), allowed, flagged))
     return "\n".join(lines) + "\n"

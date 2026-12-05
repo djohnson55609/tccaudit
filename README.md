@@ -13,7 +13,7 @@ Terminal, then added to the tool. It's the companion to `pershunt`: pershunt
 shows what starts automatically, tccaudit shows what those programs are
 allowed to do.
 
-**Status:** Lessons 1–4 done; Lesson 5 next.
+**Status:** Lessons 1–4 done; Lesson 5 in progress (code done, real run pending).
 
 | Lesson | Topic | Status |
 |--------|-------|--------|
@@ -21,7 +21,7 @@ allowed to do.
 | 2 | The system database; what each service protects | done |
 | 3 | Code requirements: grants tied to signatures | done |
 | 4 | Automation (Apple Events) | done |
-| 5 | Inheritance and the attacker's view | |
+| 5 | Inheritance and the attacker's view | code done |
 | 6 | Snapshots and diff | |
 
 ## Requirement: Full Disk Access
@@ -132,7 +132,31 @@ Sample output (placeholder data):
   (open, copy, move and delete your files), **controls Shortcuts** (run any
   of your shortcuts, including shell-script ones), and **the app being
   controlled doesn't satisfy the requirement stored for it** or **has a
-  broken signature**.
+  broken signature**. And (Lesson 5), for allowed high-risk grants of code
+  Apple didn't sign: ways other code could get in and use the grant, read
+  from the app's signature and files without running it. **No hardened
+  runtime** (`DYLD_INSERT_LIBRARIES` injection; never flagged on Apple's own
+  code, which the system protects anyway), **allows DYLD_ environment
+  variables**, **loads plugins signed by anyone**
+  (`disable-library-validation`), **can be debugged** (`get-task-allow`),
+  and for Electron apps **can run as a Node.js interpreter** (RunAsNode fuse
+  on) and **accepts --inspect** (NodeCliInspect fuse on). An Electron app
+  whose fuses can't be read gets a softer "check that RunAsNode and
+  NodeCliInspect are off". The NodeOptions fuse is shown but not flagged:
+  packaged Electron apps accept only two harmless `NODE_OPTIONS`.
+  "Couldn't tell" never raises a flag.
+- **Runtime, entitlements, Electron** (Lesson 5, same grants): `runtime:
+  hardened` / `not hardened`, the entitlements that matter (`allow-jit`
+  shown for context), and the three fuses as `on` / `off` / `unknown`.
+- **Database warnings** (Lesson 5): if `TCC.db` or a folder above it up to
+  `Library` is a symlink or a mount point, the section says so: the
+  database read may not be the one macOS uses (old TCC bypasses redirected
+  it this way).
+- **What runs with borrowed grants** (Lesson 5, text output without
+  `--brief`): one line per terminal or interpreter that holds allowed
+  grants, e.g. "Anything you run in Terminal inherits: Automation of Finder,
+  System Events; Full Disk Access". TCC checks the *responsible* app, and a
+  terminal is responsible for everything started in it.
 
 "Read-only" means the database contents: it is opened with SQLite's
 `mode=ro` and never copied. If macOS keeps the live database in WAL mode,
@@ -161,6 +185,10 @@ lab/cleanup_peek.sh              # Lesson 3: reset Peek's grant, remove Peek and
 
 lab/plant_automation.sh          # Lesson 4: Terminal asks Finder for the disk's name → prompt
 lab/cleanup_automation.sh        # Lesson 4: explain or reset (see below)
+
+lab/build_probe.sh               # Lesson 5: build the probe as a plain program and as an .app
+lab/plant_launchagent.sh         # Lesson 5: run the plain probe once from launchd
+lab/cleanup_probe.sh             # Lesson 5: unload the agent, remove the probe and its files
 ```
 
 `tccutil reset AppleEvents BUNDLE_ID` resets every Automation grant that app
@@ -205,6 +233,12 @@ Safety rules:
 - `plant_automation.sh` sends one Apple Event that only reads the startup
   disk's name. It refuses if Terminal already has a Finder entry (allowed or
   off): switch that one in System Settings instead.
+- The Lesson 5 probe reads only the first 16 bytes of your user `TCC.db`
+  (the `SQLite format 3` header), never a grant, and reports who TCC holds
+  responsible for it. It creates no grant, so there's nothing to `tccutil
+  reset`. The LaunchAgent (`com.tccaudit.lab.probe`) runs once at load.
+  `cleanup_probe.sh` unloads only that label, removes its plist only if the
+  plist's `Label` is the lab's, and deletes files by name.
 - All lab scripts refuse to run as root.
 
 ## Tests

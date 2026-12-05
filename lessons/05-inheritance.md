@@ -251,11 +251,11 @@ defender can look for. This lesson stops there: no bypass is reproduced.
 |---|---|---|---|
 | **Borrow a terminal or interpreter** | Run code in something that already has the grant | A terminal, `python3`, `osascript`, `node`, etc. holding FDA / Accessibility / Automation | flagged since Lesson 2 |
 | **Borrow through Automation** | Tell a granted app to do it (Lesson 4) | Automation of Terminal, Finder, System Events, Shortcuts | flagged since Lesson 4 |
-| **Code injection at launch** | `DYLD_INSERT_LIBRARIES` loads the attacker's library into the granted app | No hardened runtime (non-Apple code), or entitlement `com.apple.security.cs.allow-dyld-environment-variables` | Task 3 |
-| **Plugin loading** | Drop a plugin or library where the granted app loads it from | Entitlement `com.apple.security.cs.disable-library-validation` (loads code signed by anyone) | Task 3 |
-| **Debugger attach** | Attach to the running app and make it run code | Entitlement `com.apple.security.get-task-allow` (meant for development builds) | Task 3 |
-| **Electron as an interpreter** | `ELECTRON_RUN_AS_NODE=1` or `--inspect` turns an Electron app into a Node shell carrying the app's grants | Electron app whose "RunAsNode" fuse is still on | Task 3 |
-| **Redirected database** | Old, fixed bugs made `tccd` use a database the attacker controlled: CVE-2020-9934 changed `HOME` for `tccd`; others mounted over or redirected `~/Library` | The TCC folder or `~/Library` is a mount point or symlink | Task 3 |
+| **Code injection at launch** | `DYLD_INSERT_LIBRARIES` loads the attacker's library into the granted app | No hardened runtime (non-Apple code), or entitlement `com.apple.security.cs.allow-dyld-environment-variables` | Lesson 5 |
+| **Plugin loading** | Drop a plugin or library where the granted app loads it from | Entitlement `com.apple.security.cs.disable-library-validation` (loads code signed by anyone) | Lesson 5 |
+| **Debugger attach** | Attach to the running app and make it run code | Entitlement `com.apple.security.get-task-allow` (meant for development builds) | Lesson 5 |
+| **Electron as an interpreter** | `ELECTRON_RUN_AS_NODE=1` or `--inspect` turns an Electron app into a Node shell carrying the app's grants | Electron app whose "RunAsNode" fuse is still on | Lesson 5 |
+| **Redirected database** | Old, fixed bugs made `tccd` use a database the attacker controlled: CVE-2020-9934 changed `HOME` for `tccd`; others mounted over or redirected `~/Library` | The TCC folder or `~/Library` is a mount point or symlink | Lesson 5 |
 
 Some notes:
 

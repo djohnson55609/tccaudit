@@ -7,10 +7,12 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import clients
 import csreq
+import electron
 import services
 from finding import Grant, Section
-from signing import ADHOC, MISSING, UNSIGNED, check_signature, run_command
-from tccdb import USER_DB, TCCDBError, read_access
+from signing import (ADHOC, DEVELOPER, MISSING, UNSIGNED, CodeTraits,
+                     check_signature, code_traits, run_command)
+from tccdb import USER_DB, TCCDBError, read_access, redirect_notes
 
 FLAG_ADHOC = "ad-hoc signed client"
 FLAG_UNSIGNED = "unsigned client"
@@ -45,6 +47,34 @@ FLAG_AUTOMATES_SYSTEM_EVENTS = ("controls System Events: login items, processes,
 FLAG_AUTOMATES_FINDER = "controls the Finder: can open, copy, move and delete your files"
 FLAG_AUTOMATES_SHORTCUTS = ("controls Shortcuts: can run any of your shortcuts, "
                             "including ones that run shell scripts")
+
+# Lesson 5: an app that lets other code in passes its grants to that code.
+# Hints about preconditions, not proof that anyone used them.
+FLAG_NO_RUNTIME = ("no hardened runtime: another program can inject code into it "
+                   "(DYLD_INSERT_LIBRARIES) and use this grant")
+FLAG_DYLD_ENV = ("allows DYLD_ environment variables (entitlement): code can be "
+                 "injected at launch and use this grant")
+FLAG_NO_LIB_VALIDATION = ("loads libraries and plugins signed by anyone "
+                          "(disable-library-validation): a planted plugin gets this grant")
+FLAG_DEBUGGABLE = ("can be debugged (get-task-allow): another process can attach "
+                   "and act with this grant")
+FLAG_ELECTRON_NODE = ("Electron app that can run as a Node.js interpreter (RunAsNode "
+                      "fuse on): a script started through it gets this grant")
+FLAG_ELECTRON_INSPECT = ("Electron app that accepts --inspect (NodeCliInspect fuse "
+                         "on): a debugger connecting to it can run code with this grant")
+FLAG_ELECTRON_UNKNOWN = ("Electron app whose fuses couldn't be read: check that "
+                         "RunAsNode and NodeCliInspect are off")
+
+RISKY_ENTITLEMENTS = {
+    "com.apple.security.cs.allow-dyld-environment-variables": FLAG_DYLD_ENV,
+    "com.apple.security.cs.disable-library-validation": FLAG_NO_LIB_VALIDATION,
+    "com.apple.security.get-task-allow": FLAG_DEBUGGABLE,
+}
+# Shown (not flagged) alongside the risky ones: JIT is normal for Electron
+# and browsers, but it's part of the picture.
+SHOWN_ENTITLEMENTS = set(RISKY_ENTITLEMENTS) | {"com.apple.security.cs.allow-jit"}
+# Code these checks apply to: Apple's own is protected by the system anyway.
+CHECKED_SIGNATURES = (DEVELOPER, ADHOC, UNSIGNED)
 
 AUTOMATION = "kTCCServiceAppleEvents"
 
@@ -143,9 +173,52 @@ def inheritance_flags(client: str, client_type) -> List[str]:
     return []
 
 
+def _outer_app(path: str) -> str:
+    """The outermost .app a path is in (or is), or ""."""
+    parts = path.rstrip("/").split("/")
+    for i, part in enumerate(parts):
+        if part.endswith(".app"):
+            return "/".join(parts[:i + 1])
+    return ""
+
+
+def _electron_info(app: str) -> Tuple[bool, Optional[electron.Fuses]]:
+    if not electron.is_electron(app):
+        return False, None
+    return True, electron.read_fuses(app)
+
+
+def borrow_flags(traits: CodeTraits, is_electron: bool,
+                 fuses: Optional[electron.Fuses]) -> List[str]:
+    """Lesson 5: ways other code could run with this client's grants."""
+    flags = []
+    if traits.runtime is False:
+        flags.append(FLAG_NO_RUNTIME)
+    for ent, flag in RISKY_ENTITLEMENTS.items():
+        if traits.entitlements and ent in traits.entitlements:
+            flags.append(flag)
+    if is_electron:
+        node = fuses.run_as_node if fuses else None
+        inspect = fuses.node_cli_inspect if fuses else None
+        if node:
+            flags.append(FLAG_ELECTRON_NODE)
+        if inspect:
+            flags.append(FLAG_ELECTRON_INSPECT)
+        if not node and not inspect and (node is None or inspect is None):
+            flags.append(FLAG_ELECTRON_UNKNOWN)
+    return flags
+
+
 def rows_to_grants(rows: List[dict], database: str, signer: Callable,
                    index: Dict[str, str], runner: Callable = run_command,
-                   nested_dirs=(clients.SYSTEM_EXTENSIONS,)) -> List[Grant]:
+                   nested_dirs=(clients.SYSTEM_EXTENSIONS,),
+                   traits: Optional[Callable] = None,
+                   electron_info: Callable = _electron_info) -> List[Grant]:
+    if traits is None:
+        def traits(path: str) -> CodeTraits:
+            return code_traits(path, runner)
+    traits_cache: Dict[str, CodeTraits] = {}
+    electron_cache: Dict[str, Tuple[bool, Optional[electron.Fuses]]] = {}
     signatures: Dict[str, Tuple[str, str]] = {}
     decoded: Dict[bytes, str] = {}
     checks: Dict[Tuple[str, str], str] = {}
@@ -209,6 +282,27 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
             alt = better_copy(g.target, g.target_path, g.target_requirement)
             if alt:
                 g.target_path, g.target_check = alt, csreq.MATCHES
+
+    def check_borrowable(g: Grant) -> None:
+        """Lesson 5: can other code get in and use this grant?"""
+        path = g.client_path
+        if path not in traits_cache:
+            traits_cache[path] = traits(path)
+        t = traits_cache[path]
+        app = _outer_app(path)
+        if app and app not in electron_cache:
+            electron_cache[app] = electron_info(app)
+        is_electron, fuses = electron_cache[app] if app else (False, None)
+
+        g.runtime = t.runtime
+        # Short names: "com.apple.security.cs.allow-jit" -> "allow-jit".
+        g.entitlements = sorted(e.rsplit(".", 1)[-1] for e in (t.entitlements or ())
+                                if e in SHOWN_ENTITLEMENTS)
+        if is_electron:
+            g.electron = {"run_as_node": fuses.run_as_node if fuses else None,
+                          "node_options": fuses.node_options if fuses else None,
+                          "node_cli_inspect": fuses.node_cli_inspect if fuses else None}
+        g.flags.extend(borrow_flags(t, is_electron, fuses))
 
     grants = []
     for row in rows:
@@ -299,6 +393,8 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
                 g.flags.extend(path_flags(client))
             if g.risk == "high":
                 g.flags.extend(inheritance_flags(client, client_type))
+                if g.client_path and g.signature in CHECKED_SIGNATURES:
+                    check_borrowable(g)
         grants.append(g)
 
     order = {tier: i for i, tier in enumerate(services.TIERS)}
@@ -312,6 +408,7 @@ def fill_section(section: Section, path: str, database: str, home: str,
                  runner: Callable = run_command,
                  nested_dirs=(clients.SYSTEM_EXTENSIONS,)) -> Section:
     """Read one database into `section`; a read failure becomes `skipped`."""
+    section.notes = redirect_notes(path)
     try:
         rows = reader(path)
     except TCCDBError as e:

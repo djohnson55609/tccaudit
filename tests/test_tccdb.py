@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 import tccdb
+
 from tests.helpers import OLD_SCHEMA, make_db
 
 
@@ -154,6 +155,65 @@ class ReadAccessTests(unittest.TestCase):
     def test_leading_double_slash(self):
         make_db(self.path, [{"service": "s", "client": "c"}])
         self.assertEqual(len(tccdb.read_access("/" + self.path)), 1)
+
+
+class RedirectNotesTests(unittest.TestCase):
+    """Lesson 5: old bypasses pointed tccd at a database the attacker made."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = tmp.name
+        self.tcc = os.path.join(self.home, "Library", "Application Support", "com.apple.TCC")
+        self.db = os.path.join(self.tcc, "TCC.db")
+
+    def test_normal_folders_no_notes(self):
+        os.makedirs(self.tcc)
+        self.assertEqual(tccdb.redirect_notes(self.db), [])
+
+    def test_missing_folders_no_notes(self):
+        self.assertEqual(tccdb.redirect_notes(self.db), [])
+
+    def test_symlinked_tcc_folder(self):
+        os.makedirs(os.path.dirname(self.tcc))
+        os.makedirs(os.path.join(self.home, "fake"))
+        os.symlink(os.path.join(self.home, "fake"), self.tcc)
+        notes = tccdb.redirect_notes(self.db)
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0].startswith(self.tcc + " is a symlink"))
+
+    def test_symlinked_library(self):
+        os.makedirs(os.path.join(self.home, "fake", "Application Support", "com.apple.TCC"))
+        os.symlink(os.path.join(self.home, "fake"), os.path.join(self.home, "Library"))
+        notes = tccdb.redirect_notes(self.db)
+        self.assertEqual(len(notes), 1)
+        self.assertIn(os.path.join(self.home, "Library") + " is a symlink", notes[0])
+
+    def test_symlinked_database_file(self):
+        os.makedirs(self.tcc)
+        open(os.path.join(self.home, "other.db"), "w").close()
+        os.symlink(os.path.join(self.home, "other.db"), self.db)
+        notes = tccdb.redirect_notes(self.db)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("TCC.db is a symlink", notes[0])
+
+    def test_mount_point(self):
+        os.makedirs(self.tcc)
+        library = os.path.join(self.home, "Library")
+        notes = tccdb.redirect_notes(self.db, ismount=lambda p: p == library)
+        self.assertEqual(len(notes), 1)
+        self.assertIn(library + " is a mount point", notes[0])
+
+    def test_stops_at_library(self):
+        # The home folder itself may live on another volume: not a sign.
+        os.makedirs(self.tcc)
+        notes = tccdb.redirect_notes(self.db, ismount=lambda p: p == self.home)
+        self.assertEqual(notes, [])
+
+    def test_errors_are_not_notes(self):
+        def boom(path):
+            raise OSError("nope")
+        self.assertEqual(tccdb.redirect_notes(self.db, islink=boom, ismount=boom), [])
 
 
 if __name__ == "__main__":

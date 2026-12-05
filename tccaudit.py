@@ -19,6 +19,7 @@ from check_system import system_section  # noqa: E402
 from clients import SYSTEM_EXTENSIONS  # noqa: E402
 from check_user import user_section  # noqa: E402
 from finding import Section  # noqa: E402
+from inherit import summary  # noqa: E402
 from report import format_text, to_json  # noqa: E402
 from signing import check_signature, run_command  # noqa: E402
 from tccdb import SYSTEM_DB  # noqa: E402
@@ -84,7 +85,10 @@ def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
         sections.extend(CHECKS[name](home, signer, app_dirs, args.allowed_only, system_db,
                                      runner, nested_dirs))
 
-    print(to_json(sections) if args.json else format_text(sections, brief=args.brief))
+    if args.json:
+        print(to_json(sections))
+    else:
+        print(format_text(sections, brief=args.brief, inherited=summary(sections)))
     return 0
 
 

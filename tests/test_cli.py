@@ -137,5 +137,19 @@ class MainTests(unittest.TestCase):
         self.assertIn("skipped: not found", out.getvalue())
 
 
+class InheritedSummaryCliTests(unittest.TestCase):
+    # MainTests' fake databases: Terminal holds Full Disk Access.
+    setUp = MainTests.setUp
+    run_main = MainTests.run_main
+
+    def test_summary_shown(self):
+        out = self.run_main()[1]
+        self.assertIn("== What runs with borrowed grants ==", out)
+        self.assertIn("Anything you run in com.apple.Terminal inherits: Full Disk Access", out)
+
+    def test_summary_not_in_brief(self):
+        self.assertNotIn("borrowed grants", self.run_main("--brief")[1])
+
+
 if __name__ == "__main__":
     unittest.main()

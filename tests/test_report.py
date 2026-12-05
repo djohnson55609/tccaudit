@@ -115,5 +115,58 @@ class JsonTests(unittest.TestCase):
         self.assertEqual(data["sections"][0]["key"], "user")
 
 
+class Lesson5ReportTests(unittest.TestCase):
+    def test_runtime_and_entitlement_lines(self):
+        out = format_text([section([grant(runtime=False,
+                                          entitlements=["allow-jit", "get-task-allow"])])])
+        self.assertIn("    runtime:   not hardened\n", out)
+        self.assertIn("    entitlements: allow-jit, get-task-allow\n", out)
+
+    def test_runtime_words(self):
+        self.assertIn("runtime:   hardened\n", format_text([section([grant(runtime=True)])]))
+        self.assertNotIn("runtime:", format_text([section([grant()])]))
+
+    def test_electron_line(self):
+        out = format_text([section([grant(electron={
+            "run_as_node": True, "node_options": False, "node_cli_inspect": None})])])
+        self.assertIn("    electron:  RunAsNode on, NodeOptions off, "
+                      "NodeCliInspect unknown\n", out)
+        self.assertNotIn("electron:", format_text([section([grant()])]))
+
+    def test_entitlements_escaped(self):
+        out = format_text([section([grant(entitlements=["x\x1b[8m"])])])
+        self.assertNotIn("\x1b", out)
+
+    def test_section_notes(self):
+        out = format_text([section([], notes=["~/Library is a symlink\x1b[8m"])])
+        self.assertIn("  ! ~/Library is a symlink\\x1b[8m\n", out)
+
+    def test_inherited_block(self):
+        out = format_text([section([])], inherited=[
+            "Anything you run in Terminal inherits: Full Disk Access"])
+        self.assertIn("== What runs with borrowed grants ==", out)
+        self.assertIn("  Anything you run in Terminal inherits: Full Disk Access\n", out)
+        self.assertLess(out.index("borrowed grants"), out.index("flagged."))
+
+    def test_inherited_block_hidden_when_brief_or_empty(self):
+        line = ["Anything you run in Terminal inherits: Full Disk Access"]
+        self.assertNotIn("borrowed", format_text([section([])], brief=True, inherited=line))
+        self.assertNotIn("borrowed", format_text([section([])]))
+
+    def test_inherited_block_wrapped_and_escaped(self):
+        long = "Anything you run in Te\x1brminal inherits: " + "; ".join(["Full Disk Access"] * 8)
+        out = format_text([section([])], inherited=[long])
+        self.assertNotIn("\x1b", out)
+        self.assertTrue(all(len(l) <= 78 for l in out.splitlines()))
+
+    def test_json_has_new_fields(self):
+        data = json.loads(to_json([section([grant(runtime=False)], notes=["n"])]))
+        g = data["sections"][0]["grants"][0]
+        self.assertIs(g["runtime"], False)
+        self.assertEqual(g["entitlements"], [])
+        self.assertEqual(g["electron"], {})
+        self.assertEqual(data["sections"][0]["notes"], ["n"])
+
+
 if __name__ == "__main__":
     unittest.main()
