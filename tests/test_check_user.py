@@ -90,6 +90,15 @@ class RowsToGrantsTests(unittest.TestCase):
         g = self.grants([row(client="/Users/Shared/tool", client_type=1)])[0]
         self.assertIn(check_user.FLAG_TEMP_DIR, g.flags)
 
+    def test_flag_per_user_tmpdir(self):
+        g = self.grants([row(client="/private/var/folders/ab/xyz/T/tool", client_type=1)])[0]
+        self.assertIn(check_user.FLAG_TEMP_DIR, g.flags)
+
+    def test_temp_dir_ignores_case(self):
+        # The default macOS file system ignores case: /users/shared is /Users/Shared.
+        g = self.grants([row(client="/users/SHARED/tool", client_type=1)])[0]
+        self.assertIn(check_user.FLAG_TEMP_DIR, g.flags)
+
     def test_flag_hidden_dir(self):
         g = self.grants([row(client="/Users/alice/.cache/tool", client_type=1)])[0]
         self.assertIn(check_user.FLAG_HIDDEN_DIR, g.flags)

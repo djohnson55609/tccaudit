@@ -56,19 +56,20 @@ Sample output (placeholder data):
   Your answers to privacy prompts, stored in ~/Library/Application
   Support/com.apple.TCC/TCC.db: camera, microphone, ...
 
+  Camera  (kTCCServiceCamera, medium risk)
+    client:    /Users/alice/.cache/helper (path)
+    status:    allowed, answered the prompt
+    app:       /Users/alice/.cache/helper
+    signature: adhoc
+    ! ad-hoc signed client
+    ! client in hidden folder
+
   Downloads folder  (kTCCServiceSystemPolicyDownloadsFolder, medium risk)
     client:    com.example.editor (bundle id)
     status:    allowed, answered the prompt
     changed:   2026-12-03 21:08
     app:       /Applications/Example Editor.app
     signature: developer (Developer ID Application: Example Corp (ABCDE12345))
-
-  Camera  (kTCCServiceCamera, medium risk)
-    client:    /Users/alice/.cache/helper (path)
-    status:    allowed, answered the prompt
-    signature: adhoc
-    ! ad-hoc signed client
-    ! client in hidden folder
 
 2 grants (2 allowed), 1 flagged. Flags are hints, not verdicts.
 ```
@@ -91,8 +92,14 @@ Sample output (placeholder data):
   bundle ID: usually an Apple daemon; Lesson 3 tells these apart from deleted
   apps).
 - **Flags** (allowed grants only; a denial is good news): ad-hoc signed or
-  unsigned client, client in a temporary/shared folder, client in a hidden
-  folder.
+  unsigned client, client in a temporary/shared folder (including the
+  per-user `$TMPDIR` under `/var/folders`; case-insensitive), client in a
+  hidden folder.
+
+"Read-only" means the database contents: it is opened with SQLite's
+`mode=ro` and never copied. If macOS keeps the live database in WAL mode,
+SQLite still records its read position in the shared-memory `TCC.db-shm`
+file, as any reader does.
 
 ## Tests
 

@@ -17,8 +17,10 @@ FLAG_HIDDEN_DIR = "client in hidden folder"
 
 NOT_FOUND = "not found"
 
+# Lower case: the default macOS file system ignores case. /var/folders holds
+# each user's $TMPDIR, where downloaded tools are often unpacked and run.
 TEMP_PREFIXES = ("/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/",
-                 "/Users/Shared/")
+                 "/var/folders/", "/private/var/folders/", "/users/shared/")
 
 USER_EXPLANATION = (
     "Your answers to privacy prompts, stored in "
@@ -41,7 +43,7 @@ def _date(ts) -> str:
 
 def path_flags(path: str) -> List[str]:
     flags = []
-    if path.startswith(TEMP_PREFIXES):
+    if path.lower().startswith(TEMP_PREFIXES):
         flags.append(FLAG_TEMP_DIR)
     # Only folders count: a hidden file name alone is common for dotfiles.
     if any(part.startswith(".") for part in path.split("/")[:-1] if part):

@@ -18,8 +18,13 @@ def default_app_dirs(home: str) -> List[str]:
 
 
 def _bundle_id(app: str) -> str:
+    info_path = os.path.join(app, "Contents", "Info.plist")
+    # Regular files only: ~/Applications is user-writable, and opening a
+    # named pipe placed here would block forever.
+    if not os.path.isfile(info_path):
+        return ""
     try:
-        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+        with open(info_path, "rb") as f:
             info = plistlib.load(f)
     except Exception:
         # Info.plist is app-supplied: anything malformed just means "unknown".
@@ -51,7 +56,12 @@ def build_index(app_dirs: List[str]) -> Dict[str, str]:
 
 
 def resolve(client: str, client_type, index: Dict[str, str]) -> str:
-    """Where the client lives on disk, or "" if we can't tell."""
+    """Where the client lives on disk, or "" if we can't tell.
+
+    Trusts the first app claiming the bundle ID. Any app can claim any ID,
+    so this is a best guess until Lesson 3 checks the grant's stored code
+    requirement against the app's signature.
+    """
     if client_type == 1:
         return client
     if client_type == 0:

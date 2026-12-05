@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import stat as stat_mod
 from typing import Callable, List
 from urllib.parse import quote
 
@@ -23,8 +24,10 @@ class TCCDBError(Exception):
     """The database couldn't be read; the message says why."""
 
 
-def _blocked(message: str) -> bool:
-    return "authorization denied" in message or "unable to open" in message
+# SQLite's "unable to open" covers missing FDA but also a WAL database whose
+# -shm file can't be created read-only, so name both causes.
+UNABLE_HINT = ("no Full Disk Access, or not a usable database; if it's the "
+               "former, " + FDA_HINT)
 
 
 def read_access(path: str, connect: Callable = sqlite3.connect,
@@ -34,18 +37,29 @@ def read_access(path: str, connect: Callable = sqlite3.connect,
     # a missing file and for a blocked one, and os.path.exists would hide
     # the PermissionError macOS raises when Full Disk Access is missing.
     try:
-        stat(path)
+        info = stat(path)
     except FileNotFoundError:
         raise TCCDBError("not found: {}".format(path))
     except PermissionError:
         raise TCCDBError("blocked by macOS privacy protection: " + FDA_HINT)
+    except (OSError, ValueError) as e:
+        # e.g. a parent that is a file, a symlink loop, a NUL in the path.
+        raise TCCDBError("cannot read {}: {}".format(path, e))
+    if not stat_mod.S_ISREG(info.st_mode):
+        raise TCCDBError("not a file: {}".format(path))
 
     # mode=ro: SQLite refuses every write on this connection. The URI form
-    # needs the path percent-encoded ("Application Support" has a space).
+    # needs the path percent-encoded ("Application Support" has a space),
+    # and a leading "//" would be read as a host name, so collapse it.
+    if path.startswith("//"):
+        path = "/" + path.lstrip("/")
     uri = "file:{}?mode=ro".format(quote(path))
     conn = None
     try:
         conn = connect(uri, uri=True)
+        # One row with invalid UTF-8 must not hide every other grant;
+        # report.py escapes the replacement character like any other.
+        conn.text_factory = lambda b: b.decode("utf-8", "replace")
         columns = {row[1] for row in conn.execute("PRAGMA table_info(access)")}
         missing = [c for c in REQUIRED if c not in columns]
         if missing:
@@ -62,8 +76,10 @@ def read_access(path: str, connect: Callable = sqlite3.connect,
         return rows
     except sqlite3.Error as e:
         message = str(e)
-        if _blocked(message):
+        if "authorization denied" in message:
             raise TCCDBError("{}: {}".format(message, FDA_HINT))
+        if "unable to open" in message:
+            raise TCCDBError("{}: {}".format(message, UNABLE_HINT))
         raise TCCDBError("cannot read {}: {}".format(path, message))
     finally:
         if conn is not None:

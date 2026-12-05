@@ -23,6 +23,12 @@ class RealHomeTests(unittest.TestCase):
         self.assertEqual(tccaudit.real_home({"SUDO_USER": "alice"}, euid=0, getpwnam=fake),
                          "/Users/alice")
 
+    def test_unknown_sudo_user_falls_back(self):
+        def missing(name):
+            raise KeyError(name)
+        self.assertEqual(tccaudit.real_home({"SUDO_USER": "ghost"}, euid=0, getpwnam=missing),
+                         os.path.expanduser("~"))
+
     def test_root_without_sudo_user(self):
         self.assertEqual(tccaudit.real_home({}, euid=0), os.path.expanduser("~"))
 

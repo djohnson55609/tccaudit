@@ -35,7 +35,10 @@ def real_home(environ: Mapping[str, str] = os.environ,
         euid = os.geteuid()
     sudo_user = environ.get("SUDO_USER")
     if euid == 0 and sudo_user:
-        return getpwnam(sudo_user).pw_dir
+        try:
+            return getpwnam(sudo_user).pw_dir
+        except KeyError:
+            pass  # SUDO_USER names no real user; fall back to root's home
     return os.path.expanduser("~")
 
 
@@ -58,6 +61,9 @@ def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
          signer: Callable = check_signature,
          app_dirs: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    # Never crash on output: an ASCII-only terminal gets "\u2192" for "→".
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     if home is None:
         home = real_home()
 

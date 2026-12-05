@@ -108,6 +108,53 @@ class ReadAccessTests(unittest.TestCase):
         # No journal or WAL files left next to it.
         self.assertEqual(sorted(os.listdir(os.path.dirname(self.path))), ["TCC.db"])
 
+    # --- Lesson 1 review fixes ---
+
+    def test_other_stat_errors_are_tccdberror(self):
+        for exc in (NotADirectoryError(20, "Not a directory"), OSError(62, "loop"),
+                    ValueError("embedded null byte")):
+            def bad(path, exc=exc):
+                raise exc
+            with self.assertRaises(tccdb.TCCDBError):
+                tccdb.read_access(self.path, stat=bad)
+
+    def test_home_is_a_file(self):
+        home = os.path.join(self.tmp.name, "homefile")
+        open(home, "w").close()
+        with self.assertRaises(tccdb.TCCDBError):
+            tccdb.read_access(os.path.join(home, tccdb.USER_DB))
+
+    def test_directory_is_not_a_database(self):
+        os.mkdir(self.path)
+        with self.assertRaises(tccdb.TCCDBError) as cm:
+            tccdb.read_access(self.path)
+        self.assertIn("not a file", str(cm.exception))
+
+    def test_unable_to_open_names_both_causes(self):
+        make_db(self.path, [])
+
+        def fails(*args, **kwargs):
+            raise sqlite3.OperationalError("unable to open database file")
+        with self.assertRaises(tccdb.TCCDBError) as cm:
+            tccdb.read_access(self.path, connect=fails)
+        self.assertIn("Full Disk Access", str(cm.exception))
+        self.assertIn("not a usable database", str(cm.exception))
+
+    def test_invalid_utf8_row_does_not_hide_the_rest(self):
+        make_db(self.path, [{"service": "kTCCServiceCamera", "client": "good"}])
+        conn = sqlite3.connect(self.path)
+        conn.execute("INSERT INTO access (service, client, client_type, auth_value, "
+                     "auth_reason, auth_version) VALUES "
+                     "('kTCCServicePhotos', CAST(X'61FF62' AS TEXT), 0, 2, 2, 1)")
+        conn.commit()
+        conn.close()
+        rows = tccdb.read_access(self.path)
+        self.assertEqual([r["client"] for r in rows], ["good", "a\ufffdb"])
+
+    def test_leading_double_slash(self):
+        make_db(self.path, [{"service": "s", "client": "c"}])
+        self.assertEqual(len(tccdb.read_access("/" + self.path)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

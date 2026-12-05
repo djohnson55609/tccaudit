@@ -51,6 +51,13 @@ class AppIndexTests(unittest.TestCase):
             plistlib.dump({"CFBundleIdentifier": 42}, f)
         self.assertEqual(len(clients.build_index(self.dirs)), 2)
 
+    def test_fifo_info_plist_does_not_hang(self):
+        # ~/Applications is user-writable: a named pipe must not freeze us.
+        contents = os.path.join(self.apps, "Pipe.app", "Contents")
+        os.makedirs(contents)
+        os.mkfifo(os.path.join(contents, "Info.plist"))
+        self.assertEqual(len(clients.build_index(self.dirs)), 2)
+
     def test_first_folder_wins_on_duplicates(self):
         make_app(self.utils, "OneCopy.app", "com.example.one")
         self.assertEqual(clients.build_index(self.dirs)["com.example.one"], self.one)
