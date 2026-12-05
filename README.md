@@ -13,14 +13,14 @@ Terminal, then added to the tool. It's the companion to `pershunt`: pershunt
 shows what starts automatically, tccaudit shows what those programs are
 allowed to do.
 
-**Status:** Lesson 3 in progress.
+**Status:** Lesson 4 in progress.
 
 | Lesson | Topic | Status |
 |--------|-------|--------|
 | 1 | The user TCC database; Full Disk Access | done |
 | 2 | The system database; what each service protects | done |
-| 3 | Code requirements: grants tied to signatures | in progress |
-| 4 | Automation (Apple Events) | |
+| 3 | Code requirements: grants tied to signatures | done |
+| 4 | Automation (Apple Events) | in progress |
 | 5 | Inheritance and the attacker's view | |
 | 6 | Snapshots and diff | |
 
@@ -79,12 +79,20 @@ Sample output (placeholder data):
 
 - **The permission** in plain words, its raw TCC name, and a risk tier:
   `high` (control of the Mac: Full Disk Access, Accessibility, Screen
-  Recording, Input Monitoring, Automation, …), `medium` (personal data and
-  devices), `low`, or `internal` (Apple plumbing System Settings never shows).
-  High risk first, internal last.
+  Recording, Input Monitoring, …), `medium` (personal data and devices),
+  `low`, or `internal` (Apple plumbing System Settings never shows). High
+  risk first, internal last. Automation is rated by what it controls
+  (Lesson 4): `high` for a terminal, System Events, Finder or Shortcuts,
+  `medium` for any other app, and `high` when the target can't be told.
 - **Client**: the bundle ID or program path the grant belongs to, and the app
   found on disk for it (searched in `/Applications`, `/System/Applications`,
-  their `Utilities` folders, and `~/Applications`).
+  their `Utilities` folders, `/System/Library/CoreServices`, and
+  `~/Applications`).
+- **Target** (Automation, Lesson 4): the app being controlled, where it is
+  on disk, its stored requirement (`indirect_object_code_identity`) and
+  whether it matches, found and checked the same way as the client. Other
+  services that use the same column for something that isn't an app (File
+  Provider) show it as `object:` and it's never looked up.
 - **Status**: `allowed`/`denied` and why (`answered the prompt`, `set in
   System Settings`). Only numbers confirmed by observation are translated;
   others print as `value N` / `reason N`.
@@ -117,7 +125,13 @@ Sample output (placeholder data):
   signature is broken** (a file changed after signing), **no app with this
   bundle ID found** (an orphaned grant; only for a bundle ID with a non-Apple
   requirement), and **the program this grant names no longer exists** (a path
-  client whose file is gone).
+  client whose file is gone). And (Lesson 4), for allowed Automation: **can
+  type commands into a terminal** (they run with its grants, e.g. Full Disk
+  Access), **controls System Events** (login items, processes, and with
+  Accessibility keystrokes and clicks in any app), **controls the Finder**
+  (open, copy, move and delete your files), **controls Shortcuts** (run any
+  of your shortcuts, including shell-script ones), and **the app being
+  controlled doesn't satisfy the requirement stored for it**.
 
 "Read-only" means the database contents: it is opened with SQLite's
 `mode=ro` and never copied. If macOS keeps the live database in WAL mode,
@@ -143,7 +157,17 @@ lab/cleanup_screen_recording.sh  # Lesson 2: reset it and remove the lab files
 lab/build_peek.sh                # Lesson 3: build ad-hoc signed Peek, launch it
 lab/build_peek.sh resign         # Lesson 3: rebuild + re-sign, so the grant no longer matches
 lab/cleanup_peek.sh              # Lesson 3: reset Peek's grant, remove Peek and its files
+
+lab/plant_automation.sh          # Lesson 4: Terminal asks Finder for the disk's name → prompt
+lab/cleanup_automation.sh        # Lesson 4: explain or reset (see below)
 ```
+
+`tccutil reset AppleEvents BUNDLE_ID` resets every Automation grant that app
+holds: there's no per-target reset. So while Terminal controls anything
+besides Finder, `cleanup_automation.sh` only tells you to switch Finder off
+in System Settings (the row stays, as a denial, and isn't flagged).
+`--all-terminal-automation` resets all of Terminal's Automation, after
+saying how many other grants that removes and asking.
 
 `tccutil reset` finds apps through Launch Services, so it can't reset a
 deleted app's grant by bundle ID (`OSStatus error -10814`). `cleanup_peek.sh`
@@ -174,6 +198,9 @@ Safety rules:
   by name (no `rm -r`). If `tccutil` fails it stops and leaves the app so
   you can retry. `~/Applications` is removed only if the lab created it and
   it's empty.
+- `plant_automation.sh` sends one Apple Event that only reads the startup
+  disk's name. It refuses if Terminal already has a Finder entry (allowed or
+  off): switch that one in System Settings instead.
 - All lab scripts refuse to run as root.
 
 ## Tests
