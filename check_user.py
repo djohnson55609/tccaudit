@@ -1,6 +1,7 @@
 """Lesson 1: grants in the user's own TCC database."""
 
 import os
+import re
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -15,7 +16,25 @@ FLAG_UNSIGNED = "unsigned client"
 FLAG_TEMP_DIR = "client in temporary or shared folder"
 FLAG_HIDDEN_DIR = "client in hidden folder"
 
+FLAG_TERMINAL = "a terminal holds this: every command run in it inherits the grant"
+FLAG_INTERPRETER = "a script interpreter holds this: every script it runs inherits the grant"
+FLAG_REMOTE_LOGIN = "remote login (SSH) sessions inherit this grant"
+
 NOT_FOUND = "not found"
+
+# Lesson 2: TCC gives a grant to the *responsible* app, and whatever it starts
+# inherits it. These clients start arbitrary code by design.
+TERMINALS = frozenset([
+    "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable",
+    "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty",
+    "com.github.wez.wezterm",
+])
+INTERPRETERS = re.compile(
+    r"(sh|bash|zsh|dash|ksh|python|python\d+(\.\d+)?|perl|perl\d+(\.\d+)*|"
+    r"ruby|osascript|node|java|php|tclsh)")
+# What macOS grants FDA to when Sharing > Remote Login has
+# "Allow full disk access for remote users" switched on.
+REMOTE_LOGIN = "/usr/libexec/sshd-keygen-wrapper"
 
 # Lower case: the default macOS file system ignores case. /var/folders holds
 # each user's $TMPDIR, where downloaded tools are often unpacked and run.
@@ -49,6 +68,17 @@ def path_flags(path: str) -> List[str]:
     if any(part.startswith(".") for part in path.split("/")[:-1] if part):
         flags.append(FLAG_HIDDEN_DIR)
     return flags
+
+
+def inheritance_flags(client: str, client_type) -> List[str]:
+    if client_type == 0 and client in TERMINALS:
+        return [FLAG_TERMINAL]
+    if client_type == 1:
+        if client == REMOTE_LOGIN:
+            return [FLAG_REMOTE_LOGIN]
+        if INTERPRETERS.fullmatch(os.path.basename(client)):
+            return [FLAG_INTERPRETER]
+    return []
 
 
 def rows_to_grants(rows: List[dict], database: str, signer: Callable,
@@ -90,6 +120,8 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
                 g.flags.append(FLAG_UNSIGNED)
             if row["client_type"] == 1:
                 g.flags.extend(path_flags(client))
+            if g.risk == "high":
+                g.flags.extend(inheritance_flags(client, row["client_type"]))
         grants.append(g)
 
     order = {tier: i for i, tier in enumerate(services.TIERS)}

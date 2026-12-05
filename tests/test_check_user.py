@@ -130,6 +130,60 @@ class RowsToGrantsTests(unittest.TestCase):
                                   "kTCCServiceLiverpool"])
 
 
+class InheritanceFlagTests(unittest.TestCase):
+    """Lesson 2: whoever holds a high-risk grant passes it to what it runs."""
+
+    def flags(self, **kw):
+        return check_user.rows_to_grants([row(**kw)], "system", FakeSigner(), {})[0].flags
+
+    def test_terminal_with_fda(self):
+        self.assertIn(check_user.FLAG_TERMINAL, self.flags(
+            service="kTCCServiceSystemPolicyAllFiles", client="com.apple.Terminal"))
+
+    def test_iterm_with_accessibility(self):
+        self.assertIn(check_user.FLAG_TERMINAL, self.flags(
+            service="kTCCServiceAccessibility", client="com.googlecode.iterm2"))
+
+    def test_terminal_medium_risk_not_flagged(self):
+        self.assertEqual(self.flags(service="kTCCServiceCamera", client="com.apple.Terminal"), [])
+
+    def test_terminal_denied_not_flagged(self):
+        self.assertEqual(self.flags(service="kTCCServiceSystemPolicyAllFiles",
+                                    client="com.apple.Terminal", auth_value=0), [])
+
+    def test_interpreter_path(self):
+        self.assertIn(check_user.FLAG_INTERPRETER, self.flags(
+            service="kTCCServiceAccessibility", client="/usr/bin/python3", client_type=1))
+
+    def test_versioned_interpreter(self):
+        self.assertIn(check_user.FLAG_INTERPRETER, self.flags(
+            service="kTCCServiceSystemPolicyAllFiles", client="/opt/x/bin/python3.11",
+            client_type=1))
+
+    def test_similar_name_not_interpreter(self):
+        self.assertEqual(self.flags(service="kTCCServiceAccessibility",
+                                    client="/usr/local/bin/pythonista", client_type=1), [])
+
+    def test_newline_suffix_is_not_an_interpreter(self):
+        self.assertEqual(self.flags(service="kTCCServiceAccessibility",
+                                    client="/tmp/x/bash\n", client_type=1),
+                         [check_user.FLAG_TEMP_DIR])
+
+    def test_interpreter_name_as_bundle_id_not_flagged(self):
+        # Only a path client is a program file; a bundle ID "bash" is just a name.
+        self.assertNotIn(check_user.FLAG_INTERPRETER, self.flags(
+            service="kTCCServiceAccessibility", client="bash", client_type=0))
+
+    def test_remote_login(self):
+        self.assertIn(check_user.FLAG_REMOTE_LOGIN, self.flags(
+            service="kTCCServiceSystemPolicyAllFiles",
+            client="/usr/libexec/sshd-keygen-wrapper", client_type=1))
+
+    def test_ordinary_app_with_fda_not_flagged(self):
+        self.assertEqual(self.flags(service="kTCCServiceSystemPolicyAllFiles",
+                                    client="com.example.backup"), [])
+
+
 class UserSectionTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
