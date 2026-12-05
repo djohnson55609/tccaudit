@@ -75,22 +75,57 @@ def resolve(client: str, client_type, index: Dict[str, str]) -> str:
 # Anything else never reaches mdfind's query language.
 _SAFE_ID = re.compile(r"[A-Za-z0-9._-]+")
 
+# Kinds of bundle that can hold a TCC grant.
+BUNDLE_SUFFIXES = (".app", ".appex", ".xpc", ".systemextension")
+SYSTEM_EXTENSIONS = "/Library/SystemExtensions"
+# Folders inside an app that hold helpers; Resources and MacOS never do.
+_SKIP = {"Resources", "MacOS", "_CodeSignature", "Headers", "Modules"}
+_MAX_DEPTH = 8
 
-def find_elsewhere(bundle: str, runner: Callable) -> str:
-    """Ask Spotlight for an app with this bundle ID outside the usual folders.
 
-    Used only before calling a grant orphaned. Returns "" if Spotlight finds
-    nothing, is switched off, or fails.
+def build_nested_index(apps, extra_dirs) -> Dict[str, str]:
+    """Bundle ID -> path for bundles nested inside `apps` (helpers, login
+    items, extensions) and inside `extra_dirs` (e.g. system extensions).
+
+    Grants are often held by these, and Spotlight doesn't index inside app
+    bundles. Symlinked folders aren't followed.
     """
+    index: Dict[str, str] = {}
+    roots = [os.path.join(a, "Contents") for a in apps] + list(extra_dirs)
+    for root in roots:
+        base = root.count(os.sep)
+        for folder, dirs, _ in os.walk(root):
+            depth = folder.count(os.sep) - base
+            keep = []
+            for d in sorted(dirs):
+                path = os.path.join(folder, d)
+                if d.endswith(BUNDLE_SUFFIXES):
+                    found = bundle_id(path)
+                    if found and found not in index:
+                        index[found] = path
+                    keep.append(d)        # bundles can nest further
+                elif d not in _SKIP and depth < _MAX_DEPTH:
+                    keep.append(d)
+            dirs[:] = keep
+    return index
+
+
+def candidates(bundle: str, runner: Callable) -> List[str]:
+    """Every bundle Spotlight knows with this bundle ID (Trash excluded)."""
     if not _SAFE_ID.fullmatch(bundle):
-        return ""
+        return []
     try:
         code, output = runner(["mdfind", "kMDItemCFBundleIdentifier == '{}'".format(bundle)])
     except (OSError, subprocess.TimeoutExpired):
-        return ""
+        return []
     if code != 0:
-        return ""
-    for line in output.splitlines():
-        if line.endswith(".app") and os.path.isdir(line):
-            return line
-    return ""
+        return []
+    return [line for line in output.splitlines()
+            if line.endswith(BUNDLE_SUFFIXES) and "/.Trash/" not in line
+            and os.path.isdir(line)]
+
+
+def find_elsewhere(bundle: str, runner: Callable) -> str:
+    """Ask Spotlight for this bundle ID outside the usual folders; "" if none."""
+    found = candidates(bundle, runner)
+    return found[0] if found else ""

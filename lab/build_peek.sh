@@ -33,6 +33,10 @@ if [ "${1:-}" = "resign" ]; then
         echo "no Peek from this script to re-sign; run lab/build_peek.sh first" >&2
         exit 1
     fi
+    if [ -n "$(find "$APP" -type l)" ]; then
+        echo "$APP contains symlinks the lab didn't make; not touching it" >&2
+        exit 1
+    fi
     echo "old requirement:"
     codesign -d -r- "$APP" 2>&1 | sed -n 's/^# designated => /  /p'
     sed -i '' 's/"Documents: "/"Documents (v2): "/' "$SRC"
@@ -59,9 +63,15 @@ if rows=$(sqlite3 -batch -init /dev/null -readonly "$TCCDB" \
     exit 1
 fi
 
-mkdir -p "$HOME/Applications"
+created_apps=no
+if [ ! -d "$HOME/Applications" ]; then
+    mkdir "$HOME/Applications"
+    created_apps=yes
+fi
 mkdir "$LAB"
 touch "$MARKER"
+# Remember whether ~/Applications is ours, so cleanup can remove it.
+[ "$created_apps" = yes ] && touch "$LAB/.created-applications-folder"
 mkdir -p "$APP/Contents/MacOS"
 
 cat > "$SRC" <<'SWIFT'

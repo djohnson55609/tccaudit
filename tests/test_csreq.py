@@ -66,12 +66,30 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(csreq.check("/A.app", DEV_REQ, FakeRunner(3, out)), csreq.MISMATCH)
 
     def test_other_failure_unknown(self):
-        self.assertEqual(csreq.check("/A.app", DEV_REQ, FakeRunner(1, "invalid signature")),
+        self.assertEqual(csreq.check("/A.app", DEV_REQ, FakeRunner(1, "something else went wrong")),
                          csreq.UNKNOWN)
 
     def test_runner_errors_unknown(self):
         for exc in (OSError("x"), subprocess.TimeoutExpired("codesign", 10)):
             self.assertEqual(csreq.check("/A.app", DEV_REQ, FakeRunner(raises=exc)), csreq.UNKNOWN)
+
+    def test_modified_app_is_broken(self):
+        # Confirmed on this Mac: one byte appended to an ad-hoc app's binary
+        # makes codesign exit 1, not 3.
+        out = "T.app: main executable failed strict validation"
+        self.assertEqual(csreq.check("/A.app", DEV_REQ, FakeRunner(1, out)), csreq.BROKEN)
+        out = "X.app: a sealed resource is missing or invalid"
+        self.assertEqual(csreq.check("/A.app", DEV_REQ, FakeRunner(1, out)), csreq.BROKEN)
+
+    def test_relative_path_not_checked(self):
+        runner = FakeRunner(3, "")
+        for path in ("python3", "-x", "bin/tool"):
+            self.assertEqual(csreq.check(path, DEV_REQ, runner), csreq.UNKNOWN)
+        self.assertEqual(runner.calls, [])
+
+    def test_nul_in_path_is_unknown(self):
+        self.assertEqual(csreq.check("/a\x00b", DEV_REQ, FakeRunner(raises=ValueError("nul"))),
+                         csreq.UNKNOWN)
 
     def test_requirement_is_one_argument(self):
         # Requirement text comes from the database: never split or shell-parsed.

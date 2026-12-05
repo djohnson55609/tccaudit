@@ -16,20 +16,22 @@ import pwd  # noqa: E402
 from typing import Callable, Dict, List, Mapping, Optional  # noqa: E402
 
 from check_system import system_section  # noqa: E402
+from clients import SYSTEM_EXTENSIONS  # noqa: E402
 from check_user import user_section  # noqa: E402
 from finding import Section  # noqa: E402
 from report import format_text, to_json  # noqa: E402
 from signing import check_signature, run_command  # noqa: E402
 from tccdb import SYSTEM_DB  # noqa: E402
 
-# Each check takes (home, signer, app_dirs, allowed_only, system_db, runner)
-# and returns Sections. Listed in report order.
+# Each check takes (home, signer, app_dirs, allowed_only, system_db, runner,
+# nested_dirs) and returns Sections. Listed in report order.
 CHECKS: Dict[str, Callable[..., List[Section]]] = {
-    "user": lambda home, signer, app_dirs, allowed_only, system_db, runner: [
-        user_section(home, signer, app_dirs, allowed_only, runner=runner)],
-    "system": lambda home, signer, app_dirs, allowed_only, system_db, runner: [
+    "user": lambda home, signer, app_dirs, allowed_only, system_db, runner, nested: [
+        user_section(home, signer, app_dirs, allowed_only, runner=runner,
+                     nested_dirs=nested)],
+    "system": lambda home, signer, app_dirs, allowed_only, system_db, runner, nested: [
         system_section(signer, app_dirs, allowed_only, path=system_db, home=home,
-                       runner=runner)],
+                       runner=runner, nested_dirs=nested)],
 }
 
 
@@ -67,7 +69,8 @@ def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
          signer: Callable = check_signature,
          app_dirs: Optional[List[str]] = None,
          system_db: str = SYSTEM_DB,
-         runner: Callable = run_command) -> int:
+         runner: Callable = run_command,
+         nested_dirs=(SYSTEM_EXTENSIONS,)) -> int:
     args = build_parser().parse_args(argv)
     # Never crash on output: an ASCII-only terminal gets "\u2192" for "→".
     if hasattr(sys.stdout, "reconfigure"):
@@ -79,7 +82,7 @@ def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
     sections: List[Section] = []
     for name in names:
         sections.extend(CHECKS[name](home, signer, app_dirs, args.allowed_only, system_db,
-                                     runner))
+                                     runner, nested_dirs))
 
     print(to_json(sections) if args.json else format_text(sections, brief=args.brief))
     return 0

@@ -3,6 +3,7 @@
 import os
 from typing import Callable, List, Optional
 
+import clients
 from check_user import fill_section
 from finding import Section
 from signing import check_signature, run_command
@@ -25,8 +26,9 @@ def system_section(signer: Callable = check_signature,
                    reader: Callable = read_access,
                    path: str = SYSTEM_DB,
                    home: Optional[str] = None,
-                   runner: Callable = run_command) -> Section:
+                   runner: Callable = run_command,
+                   nested_dirs=(clients.SYSTEM_EXTENSIONS,)) -> Section:
     section = Section(key="system", title="Machine-wide grants (system database)",
                       explanation=SYSTEM_EXPLANATION, grants=[])
     return fill_section(section, path, "system", home or os.path.expanduser("~"),
-                        signer, app_dirs, allowed_only, reader, runner)
+                        signer, app_dirs, allowed_only, reader, runner, nested_dirs)

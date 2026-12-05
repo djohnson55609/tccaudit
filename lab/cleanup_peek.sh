@@ -28,6 +28,12 @@ for path in "$APP" "$LAB"; do
     fi
 done
 
+# Never follow a symlink inside the bundle to somewhere else.
+if [ -d "$APP" ] && [ -n "$(find "$APP" -type l)" ]; then
+    echo "$APP contains symlinks the lab didn't make; not touching it" >&2
+    exit 1
+fi
+
 # Only ever act on an app that is ours.
 if [ -d "$APP" ]; then
     found=$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist" 2>/dev/null || true)
@@ -60,12 +66,17 @@ PLIST
     made_stub=yes
 fi
 
-"$LSREGISTER" -f "$APP"
+"$LSREGISTER" -f "$APP" || echo "warning: lsregister -f failed; trying the reset anyway" >&2
 # Always with the bundle ID: without it, every app's Documents grant is reset.
-tccutil reset SystemPolicyDocumentsFolder "$BUNDLE_ID"
+if ! tccutil reset SystemPolicyDocumentsFolder "$BUNDLE_ID"; then
+    echo "tccutil couldn't reset $BUNDLE_ID; leaving the app in place so you" >&2
+    echo "can retry this script" >&2
+    [ "$made_stub" = yes ] && echo "(the app there now is a do-nothing stub)" >&2
+    exit 1
+fi
 echo "reset the Documents folder grant for $BUNDLE_ID"
-"$LSREGISTER" -u "$APP"
 [ "$made_stub" = yes ] && echo "(using a stub app)"
+"$LSREGISTER" -u "$APP" || echo "warning: lsregister -u failed (harmless)" >&2
 
 # Remove the app bundle's files by name, then its folders if empty.
 rm -f "$APP/Contents/MacOS/peek" "$APP/Contents/Info.plist" \
@@ -79,13 +90,21 @@ else
     echo "removed $APP"
 fi
 
+created_apps=no
+[ -f "$LAB/.created-applications-folder" ] && created_apps=yes
 if [ -d "$LAB" ]; then
-    rm -f "$LAB/peek.swift" "$LAB/peek.log" "$LAB/.peek-planted"
+    rm -f "$LAB/peek.swift" "$LAB/peek.log" "$LAB/.peek-planted" \
+          "$LAB/.created-applications-folder"
     if rmdir "$LAB" 2>/dev/null; then
         echo "removed $LAB"
     else
         echo "left $LAB in place: it holds files this lab didn't make"
     fi
+fi
+
+# ~/Applications only if the lab created it and it's now empty.
+if [ "$created_apps" = yes ] && rmdir "$HOME/Applications" 2>/dev/null; then
+    echo "removed ~/Applications (the lab created it)"
 fi
 
 if rows=$(sqlite3 -batch -init /dev/null -readonly "$TCCDB" \

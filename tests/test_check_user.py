@@ -256,10 +256,11 @@ class ToolRunner:
 class RequirementTests(unittest.TestCase):
     """Lesson 3: each grant checked against its stored code requirement."""
 
-    def grants(self, rows, runner, signer=None, index=None):
+    def grants(self, rows, runner, signer=None, index=None, nested_dirs=()):
         return check_user.rows_to_grants(
             rows, "user", signer or FakeSigner(),
-            {"com.example.app": APP} if index is None else index, runner=runner)
+            {"com.example.app": APP} if index is None else index, runner=runner,
+            nested_dirs=nested_dirs)
 
     def test_matches(self):
         runner = ToolRunner()
@@ -301,6 +302,9 @@ class RequirementTests(unittest.TestCase):
         self.assertEqual(g.flags, [check_user.FLAG_ORPHAN])
         self.assertIn("mdfind", runner.calls)
 
+    def test_orphan_flag_says_where_it_looked(self):
+        self.assertIn("Spotlight", check_user.FLAG_ORPHAN)
+
     def test_orphan_denied_not_flagged(self):
         g = self.grants([row(client="com.example.gone", csreq=BLOB_DEV, auth_value=0)],
                         ToolRunner())[0]
@@ -331,7 +335,73 @@ class RequirementTests(unittest.TestCase):
         g = self.grants([row(client="/Users/alice/bin/tool", client_type=1, csreq=BLOB_OTHER)],
                         ToolRunner(), signer=signer)[0]
         self.assertEqual(g.requirement_check, "app not found")
-        self.assertIn(check_user.FLAG_ORPHAN, g.flags)
+        self.assertIn(check_user.FLAG_ORPHAN_PATH, g.flags)
+
+    # --- Lesson 3 review ---
+
+    def test_modified_app_flagged(self):
+        class Broken(ToolRunner):
+            def __call__(self, args, input_bytes=None):
+                if args[0] == "codesign":
+                    self.calls.append("codesign")
+                    return 1, "X.app: main executable failed strict validation"
+                return ToolRunner.__call__(self, args, input_bytes)
+        g = self.grants([row(csreq=BLOB_DEV)], Broken())[0]
+        self.assertEqual(g.requirement_check, "signature broken")
+        self.assertEqual(g.flags, [check_user.FLAG_BROKEN])
+
+    def test_relative_path_client_not_checked(self):
+        runner = ToolRunner(verify={("python3", OTHER_REQ): 3})
+        signer = FakeSigner({"python3": ("unknown", "")})
+        g = self.grants([row(client="python3", client_type=1, csreq=BLOB_OTHER)],
+                        runner, signer=signer)[0]
+        self.assertEqual(g.requirement_check, "unknown")
+        self.assertNotIn("codesign", runner.calls)
+        self.assertNotIn(check_user.FLAG_REQ_MISMATCH, g.flags)
+
+    def test_unknown_client_type_not_orphan(self):
+        g = self.grants([row(client="x", client_type=2, csreq=BLOB_DEV)], ToolRunner())[0]
+        self.assertEqual(g.flags, [])
+
+    def test_missing_path_without_requirement_is_orphan(self):
+        signer = FakeSigner({"/Users/alice/bin/tool": ("missing", "")})
+        g = self.grants([row(client="/Users/alice/bin/tool", client_type=1, csreq=None)],
+                        ToolRunner(), signer=signer)[0]
+        self.assertEqual(g.flags, [check_user.FLAG_ORPHAN_PATH])
+
+    def test_helper_inside_app_not_orphan(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        app = os.path.join(tmp.name, "Example.app")
+        helper = os.path.join(app, "Contents", "Library", "LoginItems", "Helper.app")
+        os.makedirs(os.path.join(helper, "Contents"))
+        with open(os.path.join(helper, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleIdentifier": "com.example.helper"}, f)
+        runner = ToolRunner(mdfind="")
+        g = self.grants([row(client="com.example.helper", csreq=BLOB_DEV)], runner,
+                        index={"com.example.app": app})[0]
+        self.assertEqual(g.client_path, helper)
+        self.assertEqual(g.flags, [])
+        self.assertNotIn("mdfind", runner.calls)
+
+    def test_spotlight_asked_once_per_bundle(self):
+        runner = ToolRunner(mdfind="")
+        self.grants([row(client="com.example.gone", csreq=BLOB_DEV),
+                     row(client="com.example.gone", service="kTCCServiceMicrophone",
+                         csreq=BLOB_DEV)], runner)
+        self.assertEqual(runner.calls.count("mdfind"), 1)
+
+    def test_mismatch_tries_other_copies(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        other = os.path.join(tmp.name, "Example.app")
+        os.mkdir(other)
+        runner = ToolRunner(verify={(APP, DEV_REQ): 3, (other, DEV_REQ): 0},
+                            mdfind=APP + "\n" + other + "\n")
+        g = self.grants([row(csreq=BLOB_DEV)], runner)[0]
+        self.assertEqual(g.client_path, other)
+        self.assertEqual(g.requirement_check, "matches")
+        self.assertEqual(g.flags, [])
 
     def test_decoded_once_and_checked_once(self):
         runner = ToolRunner()

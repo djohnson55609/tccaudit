@@ -94,8 +94,11 @@ Sample output (placeholder data):
   service), or `not found`.
 - **Requirement and check** (Lesson 3): the grant's stored code requirement
   as text, and whether the app on disk satisfies it: `matches`, `does not
-  match`, `no requirement stored`, `app not found`, or `unknown`. Before
-  calling an app missing, the tool also asks Spotlight (`mdfind`) for it.
+  match`, `signature broken`, `no requirement stored`, `app not found`, or
+  `unknown`. Before calling an app missing it looks inside installed apps
+  (helpers, login items, extensions), in `/Library/SystemExtensions`, and asks
+  Spotlight (`mdfind`; the Trash is ignored). If the first app found doesn't
+  match, other copies with the same bundle ID are tried.
 - **Flags** (allowed grants only; a denial is good news): ad-hoc signed or
   unsigned client, client in a temporary/shared folder (including the
   per-user `$TMPDIR` under `/var/folders`; case-insensitive), client in a
@@ -110,9 +113,11 @@ Sample output (placeholder data):
   Disk Access when Remote Login's "Allow full disk access for remote users"
   is on). Whatever these start inherits the grant. And (Lesson 3): **the app
   on disk doesn't satisfy this grant's code requirement** (replaced,
-  re-signed, or a different app using the same bundle ID), and **no app with
-  this bundle ID was found** (an orphaned grant; only when a non-Apple
-  requirement is stored, or a path client's file is gone).
+  re-signed, or a different app using the same bundle ID), **the app's
+  signature is broken** (a file changed after signing), **no app with this
+  bundle ID found** (an orphaned grant; only for a bundle ID with a non-Apple
+  requirement), and **the program this grant names no longer exists** (a path
+  client whose file is gone).
 
 "Read-only" means the database contents: it is opened with SQLite's
 `mode=ro` and never copied. If macOS keeps the live database in WAL mode,
@@ -164,8 +169,11 @@ Safety rules:
 - Peek (`com.tccaudit.lab.peek`, `~/Applications/TCCAuditPeek.app`) only
   counts the items in `~/Documents` and logs allowed/denied. `build_peek.sh`
   refuses if the app, `~/tccaudit-lab` or a Peek grant already exists.
-  `cleanup_peek.sh` acts only on an app whose bundle ID is Peek's, resets only
-  Peek's Documents grant, and deletes files by name (no `rm -r`).
+  `cleanup_peek.sh` acts only on an app whose bundle ID is Peek's and that
+  contains no symlinks, resets only Peek's Documents grant, and deletes files
+  by name (no `rm -r`). If `tccutil` fails it stops and leaves the app so
+  you can retry. `~/Applications` is removed only if the lab created it and
+  it's empty.
 - All lab scripts refuse to run as root.
 
 ## Tests

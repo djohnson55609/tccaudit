@@ -23,7 +23,11 @@ FLAG_REMOTE_LOGIN = "remote login (SSH) sessions inherit this grant"
 
 FLAG_REQ_MISMATCH = ("the app on disk doesn't satisfy this grant's code requirement: "
                      "replaced, re-signed, or a different app using the same bundle ID")
-FLAG_ORPHAN = "no app with this bundle ID was found: a grant left behind by a deleted app"
+FLAG_ORPHAN = ("no app with this bundle ID found (searched the Applications folders, "
+               "app helpers, system extensions and Spotlight): probably left behind "
+               "by a deleted app")
+FLAG_ORPHAN_PATH = "the program this grant names no longer exists: a grant left behind"
+FLAG_BROKEN = "the app's signature is broken: it was modified after it was signed"
 
 NOT_FOUND = "not found"
 APPLE_COMPONENT = "apple (system component)"
@@ -114,10 +118,36 @@ def inheritance_flags(client: str, client_type) -> List[str]:
 
 
 def rows_to_grants(rows: List[dict], database: str, signer: Callable,
-                   index: Dict[str, str], runner: Callable = run_command) -> List[Grant]:
+                   index: Dict[str, str], runner: Callable = run_command,
+                   nested_dirs=(clients.SYSTEM_EXTENSIONS,)) -> List[Grant]:
     signatures: Dict[str, Tuple[str, str]] = {}
     decoded: Dict[bytes, str] = {}
     checks: Dict[Tuple[str, str], str] = {}
+    spotlight: Dict[str, List[str]] = {}
+    nested: List[Dict[str, str]] = []      # built only if needed: it walks apps
+
+    def sign(path: str) -> Tuple[str, str]:
+        # Many grants share one app; codesign is slow, so ask once.
+        if path not in signatures:
+            signatures[path] = signer(path)
+        return signatures[path]
+
+    def verify(path: str, requirement: str) -> str:
+        if (path, requirement) not in checks:
+            checks[(path, requirement)] = csreq.check(path, requirement, runner)
+        return checks[(path, requirement)]
+
+    def spotlight_for(bundle: str) -> List[str]:
+        if bundle not in spotlight:
+            spotlight[bundle] = clients.candidates(bundle, runner)
+        return spotlight[bundle]
+
+    def nested_for(bundle: str) -> str:
+        if not nested:
+            nested.append(clients.build_nested_index(sorted(set(index.values())),
+                                                     nested_dirs))
+        return nested[0].get(bundle, "")
+
     grants = []
     for row in rows:
         service = str(row["service"])
@@ -147,21 +177,30 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
         apple = csreq.is_apple(g.requirement)
 
         if not g.client_path and client_type == 0 and g.requirement and not apple:
-            # Not in the usual folders: ask Spotlight before calling it gone.
-            g.client_path = clients.find_elsewhere(client, runner)
+            # Not a top-level app in the usual folders: look inside apps
+            # (helpers, login items), in system extensions, then Spotlight.
+            g.client_path = nested_for(client)
+            if not g.client_path:
+                found = spotlight_for(client)
+                g.client_path = found[0] if found else ""
 
         if g.client_path:
-            # Many grants share one app; codesign is slow, so ask once.
-            if g.client_path not in signatures:
-                signatures[g.client_path] = signer(g.client_path)
-            g.signature, g.signer = signatures[g.client_path]
+            g.signature, g.signer = sign(g.client_path)
             if g.signature == MISSING:
                 g.requirement_check = csreq.APP_NOT_FOUND
             else:
-                pair = (g.client_path, g.requirement)
-                if pair not in checks:
-                    checks[pair] = csreq.check(g.client_path, g.requirement, runner)
-                g.requirement_check = checks[pair]
+                g.requirement_check = verify(g.client_path, g.requirement)
+            if g.requirement_check == csreq.MISMATCH and client_type == 0:
+                # Two apps can share a bundle ID: try the other copies before
+                # blaming the first one we found.
+                others = [nested_for(client)] + spotlight_for(client)
+                for alt in others:
+                    if alt and alt != g.client_path and \
+                            verify(alt, g.requirement) == csreq.MATCHES:
+                        g.client_path = alt
+                        g.signature, g.signer = sign(alt)
+                        g.requirement_check = csreq.MATCHES
+                        break
         elif apple:
             # Apple's own daemons and services have no app folder.
             g.signature = APPLE_COMPONENT
@@ -179,12 +218,15 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
                 g.flags.append(FLAG_UNSIGNED)
             if g.requirement_check == csreq.MISMATCH:
                 g.flags.append(FLAG_REQ_MISMATCH)
-            # Orphan only when we can judge: a non-Apple requirement with no
-            # app anywhere, or a path client whose file is gone. A row with
-            # no requirement could be anything.
-            if ((g.signature == NOT_FOUND and g.requirement) or
-                    (client_type == 1 and g.signature == MISSING)):
+            elif g.requirement_check == csreq.BROKEN:
+                g.flags.append(FLAG_BROKEN)
+            # Orphan only when we can judge: a bundle ID with a non-Apple
+            # requirement and no bundle anywhere, or a path client whose file
+            # is gone. A bundle ID with no requirement could be anything.
+            if client_type == 0 and g.signature == NOT_FOUND and g.requirement:
                 g.flags.append(FLAG_ORPHAN)
+            elif client_type == 1 and g.signature == MISSING:
+                g.flags.append(FLAG_ORPHAN_PATH)
             if client_type == 1:
                 g.flags.extend(path_flags(client))
             if g.risk == "high":
@@ -199,7 +241,8 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
 def fill_section(section: Section, path: str, database: str, home: str,
                  signer: Callable, app_dirs: Optional[List[str]],
                  allowed_only: bool, reader: Callable,
-                 runner: Callable = run_command) -> Section:
+                 runner: Callable = run_command,
+                 nested_dirs=(clients.SYSTEM_EXTENSIONS,)) -> Section:
     """Read one database into `section`; a read failure becomes `skipped`."""
     try:
         rows = reader(path)
@@ -211,7 +254,7 @@ def fill_section(section: Section, path: str, database: str, home: str,
     if app_dirs is None:
         app_dirs = clients.default_app_dirs(home)
     section.grants = rows_to_grants(rows, database, signer, clients.build_index(app_dirs),
-                                    runner=runner)
+                                    runner=runner, nested_dirs=nested_dirs)
     return section
 
 
@@ -219,8 +262,9 @@ def user_section(home: str, signer: Callable = check_signature,
                  app_dirs: Optional[List[str]] = None,
                  allowed_only: bool = False,
                  reader: Callable = read_access,
-                 runner: Callable = run_command) -> Section:
+                 runner: Callable = run_command,
+                 nested_dirs=(clients.SYSTEM_EXTENSIONS,)) -> Section:
     section = Section(key="user", title="Your privacy grants (user database)",
                       explanation=USER_EXPLANATION, grants=[])
     return fill_section(section, os.path.join(home, USER_DB), "user", home,
-                        signer, app_dirs, allowed_only, reader, runner)
+                        signer, app_dirs, allowed_only, reader, runner, nested_dirs)

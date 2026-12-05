@@ -105,10 +105,66 @@ class FindElsewhereTests(unittest.TestCase):
             self.assertEqual(clients.find_elsewhere(bad, run), "", bad)
             self.assertEqual(run.calls, [], bad)
 
+    def test_trash_ignored(self):
+        trash = os.path.join(os.path.dirname(self.app), ".Trash", "Old.app")
+        os.makedirs(trash)
+        self.assertEqual(clients.find_elsewhere("com.example.x", self.runner(trash + "\n")), "")
+
+    def test_bundle_kinds_accepted(self):
+        for name in ("Ext.systemextension", "Share.appex", "Svc.xpc"):
+            path = os.path.join(os.path.dirname(self.app), name)
+            os.mkdir(path)
+            self.assertEqual(clients.find_elsewhere("com.example.x", self.runner(path)), path)
+
+    def test_candidates_lists_all(self):
+        other = os.path.join(os.path.dirname(self.app), "Other.app")
+        os.mkdir(other)
+        run = self.runner(self.app + "\n" + other + "\n")
+        self.assertEqual(clients.candidates("com.example.x", run), [self.app, other])
+
+    def test_mdfind_failure(self):
+        def run(args, input_bytes=None):
+            return 1, self.app
+        self.assertEqual(clients.find_elsewhere("com.example.x", run), "")
+
     def test_runner_errors(self):
         import subprocess
         for exc in (OSError("x"), subprocess.TimeoutExpired("mdfind", 10)):
             self.assertEqual(clients.find_elsewhere("com.example.x", self.runner("", exc)), "")
+
+
+class NestedIndexTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        self.app = make_app(self.root, "Browser.app", "com.example.browser")
+        helpers = os.path.join(self.app, "Contents", "Frameworks", "B.framework",
+                               "Versions", "1.0", "Helpers")
+        os.makedirs(helpers)
+        self.helper = make_app(helpers, "Browser Helper.app", "com.example.browser.helper")
+        login = os.path.join(self.app, "Contents", "Library", "LoginItems")
+        os.makedirs(login)
+        self.login = make_app(login, "Agent.app", "com.example.browser.agent")
+        self.sysext_dir = os.path.join(self.root, "SystemExtensions")
+        uuid_dir = os.path.join(self.sysext_dir, "1234-ABCD")
+        os.makedirs(uuid_dir)
+        self.ext = make_app(uuid_dir, "Guard.systemextension", "com.example.guard")
+
+    def test_finds_nested_helpers_and_system_extensions(self):
+        nested = clients.build_nested_index([self.app], [self.sysext_dir])
+        self.assertEqual(nested["com.example.browser.helper"], self.helper)
+        self.assertEqual(nested["com.example.browser.agent"], self.login)
+        self.assertEqual(nested["com.example.guard"], self.ext)
+
+    def test_symlinked_folders_not_followed(self):
+        os.symlink(self.root, os.path.join(self.app, "Contents", "Loop"))
+        nested = clients.build_nested_index([self.app], [])
+        self.assertIn("com.example.browser.helper", nested)
+
+    def test_missing_dirs_fine(self):
+        self.assertEqual(clients.build_nested_index([os.path.join(self.root, "nope.app")],
+                                                    [os.path.join(self.root, "nope")]), {})
 
 
 class ResolveTests(unittest.TestCase):

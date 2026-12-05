@@ -236,7 +236,9 @@ echo "exit code: $?"
 
 `--verify -R=<rule>` checks the app against a rule you give it: exit code 0
 means it satisfies the rule, 3 means it doesn't. You should get 3: as far as
-the stored grant is concerned, this is a different app.
+the stored grant is concerned, this is a different app. (Exit code 1 means
+something else: the app's own signature is broken, because a file changed
+*after* signing. `tccaudit` flags that too.)
 
 Predict, then run:
 
@@ -260,8 +262,9 @@ sqlite3 -readonly "$TCCDB" \
 `rm -r` here removes only the app bundle you built (an app is a folder).
 The row is probably still there: deleting an app doesn't remove its grants.
 That's an **orphaned grant**. It's harmless while nothing has that bundle ID
-*and* satisfies the requirement. A Developer ID requirement would let a
-later app from the same developer pick it up again.
+*and* satisfies the requirement. With a Developer ID requirement, a
+reinstall of the same app (same bundle ID, same developer team) picks it up
+again.
 
 ### 3.7 Clean up, and why the order matters
 
@@ -343,8 +346,8 @@ app.
   ad-hoc app holding a high-risk grant still means someone granted power to
   unverifiable code. `tccaudit` has flagged that since Lesson 1.
 - **Orphaned grants are leftovers.** They're harmless on their own, but they
-  show what used to have access, and a Developer ID grant can come back to
-  life when another app from that developer arrives.
+  show what used to have access, and a Developer ID grant comes back to life
+  when an app with the same bundle ID from the same developer is installed.
 
 Defender's view: `tccaudit` now checks every grant's stored requirement
 against the app on disk. It flags grants whose app no longer matches

@@ -89,9 +89,9 @@ class MainTests(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             tccaudit.main(["--only", "system"], home=self.home, signer=signer, app_dirs=[],
-                          system_db=self.system_db + "2", runner=runner)
+                          system_db=self.system_db + "2", runner=runner, nested_dirs=[])
         self.assertEqual(seen, ["csreq", "mdfind"])
-        self.assertIn("! no app with this bundle ID was found", out.getvalue())
+        self.assertIn("! no app with this bundle ID found", out.getvalue())
 
     def test_user_skipped_system_still_shown(self):
         os.remove(os.path.join(self.home, "Library", "Application Support",
