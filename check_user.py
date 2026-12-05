@@ -97,14 +97,12 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
     return sorted(grants, key=lambda g: (order.get(g.risk, 1), g.service_label.lower()))
 
 
-def user_section(home: str, signer: Callable = check_signature,
-                 app_dirs: Optional[List[str]] = None,
-                 allowed_only: bool = False,
-                 reader: Callable = read_access) -> Section:
-    section = Section(key="user", title="Your privacy grants (user database)",
-                      explanation=USER_EXPLANATION, grants=[])
+def fill_section(section: Section, path: str, database: str, home: str,
+                 signer: Callable, app_dirs: Optional[List[str]],
+                 allowed_only: bool, reader: Callable) -> Section:
+    """Read one database into `section`; a read failure becomes `skipped`."""
     try:
-        rows = reader(os.path.join(home, USER_DB))
+        rows = reader(path)
     except TCCDBError as e:
         section.skipped = str(e)
         return section
@@ -112,5 +110,15 @@ def user_section(home: str, signer: Callable = check_signature,
         rows = [r for r in rows if services.is_allowed(r["auth_value"])]
     if app_dirs is None:
         app_dirs = clients.default_app_dirs(home)
-    section.grants = rows_to_grants(rows, "user", signer, clients.build_index(app_dirs))
+    section.grants = rows_to_grants(rows, database, signer, clients.build_index(app_dirs))
     return section
+
+
+def user_section(home: str, signer: Callable = check_signature,
+                 app_dirs: Optional[List[str]] = None,
+                 allowed_only: bool = False,
+                 reader: Callable = read_access) -> Section:
+    section = Section(key="user", title="Your privacy grants (user database)",
+                      explanation=USER_EXPLANATION, grants=[])
+    return fill_section(section, os.path.join(home, USER_DB), "user", home,
+                        signer, app_dirs, allowed_only, reader)
