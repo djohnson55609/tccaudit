@@ -45,6 +45,28 @@ SERVICES: Dict[str, Tuple[str, str]] = {
     "kTCCServiceUbiquity": ("iCloud Drive documents (internal)", "internal"),
 }
 
+# Terminal apps (and VS Code, whose built-in terminal counts): everything run in
+# them inherits their grants (Lesson 2), and Automation can type into them
+# (Lesson 4).
+TERMINALS = frozenset([
+    "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable",
+    "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty",
+    "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby",
+    "com.microsoft.VSCode",
+])
+SYSTEM_EVENTS = "com.apple.systemevents"
+FINDER = "com.apple.finder"
+# Both have a scripting "run" command (checked in their .sdef files on this
+# Mac). Script Editor and Automator ship no .sdef, so they aren't listed.
+SHORTCUTS = frozenset(["com.apple.shortcuts", "com.apple.shortcuts.events"])
+HIGH_RISK_TARGETS = TERMINALS | SHORTCUTS | {SYSTEM_EVENTS, FINDER}
+
+
+def automation_risk(target: str) -> str:
+    """Controlling an app reaches what it can reach (Lesson 4)."""
+    return "high" if target in HIGH_RISK_TARGETS else "medium"
+
+
 # Only numbers confirmed by observation on this Mac (Lesson 1 lab, step 3.5).
 # Anything else prints as a plain number: a wrong label is worse than none.
 AUTH_VALUES: Dict[int, str] = {0: "denied", 2: "allowed"}

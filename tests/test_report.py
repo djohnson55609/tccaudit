@@ -54,6 +54,38 @@ class FormatTextTests(unittest.TestCase):
         out = format_text([section([grant(requirement="x\x1b[8m")])])
         self.assertNotIn("\x1b", out)
 
+    def test_automation_target_lines(self):
+        out = format_text([section([grant(
+            service="kTCCServiceAppleEvents", target="com.apple.finder",
+            target_path="/System/Library/CoreServices/Finder.app",
+            target_requirement='identifier "com.apple.finder" and anchor apple',
+            target_check="matches")])])
+        self.assertIn("    target:    com.apple.finder "
+                      "(/System/Library/CoreServices/Finder.app)", out)
+        self.assertIn('    target requirement: identifier "com.apple.finder" and anchor apple',
+                      out)
+        self.assertIn("    target check: matches", out)
+
+    def test_automation_target_not_found(self):
+        out = format_text([section([grant(service="kTCCServiceAppleEvents",
+                                          target="com.example.gone",
+                                          target_check="app not found")])])
+        self.assertIn("    target:    com.example.gone\n", out)
+        self.assertIn("    target check: app not found", out)
+
+    def test_other_services_call_it_object(self):
+        out = format_text([section([grant(service="kTCCServiceFileProviderDomain",
+                                          target="com.example.domain")])])
+        self.assertIn("    object:    com.example.domain", out)
+        self.assertNotIn("target", out)
+
+    def test_target_fields_escaped(self):
+        out = format_text([section([grant(service="kTCCServiceAppleEvents",
+                                          target="a\nb", target_path="/x\x1b[8m",
+                                          target_requirement="r\x1b", target_check="matches")])])
+        self.assertNotIn("\x1b", out)
+        self.assertIn("a\\nb", out)
+
     def test_flags_prefixed(self):
         out = format_text([section([grant(flags=["ad-hoc signed client"])])])
         self.assertIn("    ! ad-hoc signed client", out)

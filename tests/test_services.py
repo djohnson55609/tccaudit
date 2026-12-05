@@ -29,6 +29,23 @@ class LabelTests(unittest.TestCase):
             self.assertIn(tier, services.TIERS, name)
 
 
+class AutomationRiskTests(unittest.TestCase):
+    """Lesson 4: an Automation grant is as risky as what it controls."""
+
+    def test_high_risk_targets(self):
+        for target in ("com.apple.Terminal", "com.googlecode.iterm2",
+                       "com.apple.systemevents", "com.apple.finder",
+                       "com.apple.shortcuts", "com.apple.shortcuts.events"):
+            self.assertEqual(services.automation_risk(target), "high", target)
+
+    def test_ordinary_target_medium(self):
+        self.assertEqual(services.automation_risk("com.apple.Notes"), "medium")
+
+    def test_case_matters(self):
+        # Bundle IDs are matched exactly, as TCC stores them.
+        self.assertEqual(services.automation_risk("com.apple.FINDER"), "medium")
+
+
 class NumberTests(unittest.TestCase):
     """Only the numbers confirmed in the Lesson 1 lab are translated."""
 

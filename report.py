@@ -30,8 +30,12 @@ def _format_grant(g: Grant) -> List[str]:
     heading = "{}  ({}, {} risk)".format(g.service_label, g.service, g.risk)
     lines = ["  " + _clean(heading),
              "    client:    {} ({})".format(_clean(g.client), _clean(g.client_type))]
-    if g.target:
-        lines.append("    target:    " + _clean(g.target))
+    if g.target and g.service == "kTCCServiceAppleEvents":
+        where = " (" + g.target_path + ")" if g.target_path else ""
+        lines.append("    target:    " + _clean(g.target + where))
+    elif g.target:
+        # Other services use the column for things that aren't apps.
+        lines.append("    object:    " + _clean(g.target))
     lines.append("    status:    {}, {}".format(_clean(g.allowed), _clean(g.reason)))
     if g.last_modified:
         lines.append("    changed:   " + _clean(g.last_modified))
@@ -44,6 +48,10 @@ def _format_grant(g: Grant) -> List[str]:
         lines.append("    requirement: " + _clean(g.requirement))
     if g.requirement_check:
         lines.append("    check:     " + _clean(g.requirement_check))
+    if g.target_requirement:
+        lines.append("    target requirement: " + _clean(g.target_requirement))
+    if g.target_check:
+        lines.append("    target check: " + _clean(g.target_check))
     if g.error:
         lines.append("    error: " + _clean(g.error))
     lines.extend("    ! " + _clean(flag) for flag in g.flags)

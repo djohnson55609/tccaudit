@@ -32,19 +32,38 @@ FLAG_TARGET_MISMATCH = ("the app being controlled doesn't satisfy the requiremen
                         "stored for it: replaced, re-signed, or a different app "
                         "using the same bundle ID")
 
+# Lesson 4: what controlling each target reaches (from their scripting
+# dictionaries on this Mac: Terminal "do script"; System Events "login item",
+# "process", "keystroke"; Finder "duplicate", "move", "delete"; Shortcuts "run").
+FLAG_AUTOMATES_TERMINAL = ("can type commands into a terminal: they run with the "
+                           "terminal's grants (e.g. Full Disk Access)")
+FLAG_AUTOMATES_SYSTEM_EVENTS = ("controls System Events: login items, processes, and "
+                                "(if it also has Accessibility) keystrokes and clicks "
+                                "in any app")
+FLAG_AUTOMATES_FINDER = "controls the Finder: can open, copy, move and delete your files"
+FLAG_AUTOMATES_SHORTCUTS = ("controls Shortcuts: can run any of your shortcuts, "
+                            "including ones that run shell scripts")
+
 AUTOMATION = "kTCCServiceAppleEvents"
+
+
+def target_flags(target: str) -> List[str]:
+    if target in services.TERMINALS:
+        return [FLAG_AUTOMATES_TERMINAL]
+    if target == services.SYSTEM_EVENTS:
+        return [FLAG_AUTOMATES_SYSTEM_EVENTS]
+    if target == services.FINDER:
+        return [FLAG_AUTOMATES_FINDER]
+    if target in services.SHORTCUTS:
+        return [FLAG_AUTOMATES_SHORTCUTS]
+    return []
 
 NOT_FOUND = "not found"
 APPLE_COMPONENT = "apple (system component)"
 
 # Lesson 2: TCC gives a grant to the *responsible* app, and whatever it starts
 # inherits it. These clients start arbitrary code by design.
-TERMINALS = frozenset([
-    "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable",
-    "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty",
-    "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby",
-    "com.microsoft.VSCode",  # its built-in terminal inherits VS Code's grants
-])
+TERMINALS = services.TERMINALS
 # Interpreters as program files (path clients). Versioned names count too:
 # python3.11, python3.13t (free-threaded), perl5.30, ruby3.3, lua5.4.
 INTERPRETERS = re.compile(
@@ -243,8 +262,13 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
             g.requirement_check = (csreq.APP_NOT_FOUND if g.requirement
                                    else csreq.NO_REQUIREMENT)
 
+        automation = (service == AUTOMATION and bool(g.target)
+                      and row.get("indirect_object_identifier_type") == 0)
         if service == AUTOMATION and g.target:
             check_target(g, row)
+        if automation:
+            # Rated by what it controls. An unknown target stays high.
+            g.risk = services.automation_risk(g.target)
 
         # A denial is good news: never flag it.
         if services.is_allowed(row["auth_value"]):
@@ -258,6 +282,8 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
                 g.flags.append(FLAG_BROKEN)
             if g.target_check == csreq.MISMATCH:
                 g.flags.append(FLAG_TARGET_MISMATCH)
+            if automation:
+                g.flags.extend(target_flags(g.target))
             # Orphan only when we can judge: a bundle ID with a non-Apple
             # requirement and no bundle anywhere, or a path client whose file
             # is gone. A bundle ID with no requirement could be anything.

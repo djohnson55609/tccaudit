@@ -594,3 +594,73 @@ class AutomationTargetTests(unittest.TestCase):
         g = self.grants([automation(indirect_object_identifier="com.example.app")], runner)[0]
         self.assertEqual(g.requirement_check, "matches")
         self.assertEqual(g.target_check, "does not match")
+
+
+class AutomationRiskAndFlagTests(unittest.TestCase):
+    """Lesson 4: rated and flagged by what the grant controls."""
+
+    def grant(self, target, **kw):
+        index = {"com.example.app": APP, target: "/Applications/Target.app"}
+        return check_user.rows_to_grants(
+            [automation(indirect_object_identifier=target, **kw)], "user", FakeSigner(),
+            index, runner=ToolRunner(), nested_dirs=())[0]
+
+    def test_controls_terminal(self):
+        g = self.grant("com.apple.Terminal")
+        self.assertEqual(g.risk, "high")
+        self.assertIn(check_user.FLAG_AUTOMATES_TERMINAL, g.flags)
+
+    def test_controls_other_terminal_app(self):
+        self.assertIn(check_user.FLAG_AUTOMATES_TERMINAL,
+                      self.grant("com.googlecode.iterm2").flags)
+
+    def test_controls_system_events(self):
+        g = self.grant("com.apple.systemevents")
+        self.assertEqual(g.risk, "high")
+        self.assertIn(check_user.FLAG_AUTOMATES_SYSTEM_EVENTS, g.flags)
+
+    def test_controls_finder(self):
+        g = self.grant("com.apple.finder")
+        self.assertEqual(g.risk, "high")
+        self.assertIn(check_user.FLAG_AUTOMATES_FINDER, g.flags)
+
+    def test_controls_shortcuts(self):
+        for target in ("com.apple.shortcuts", "com.apple.shortcuts.events"):
+            g = self.grant(target)
+            self.assertEqual(g.risk, "high")
+            self.assertIn(check_user.FLAG_AUTOMATES_SHORTCUTS, g.flags, target)
+
+    def test_ordinary_target_medium_and_unflagged(self):
+        g = self.grant("com.apple.Notes")
+        self.assertEqual(g.risk, "medium")
+        self.assertEqual(g.flags, [])
+
+    def test_terminal_controlling_notes_no_inheritance_flag(self):
+        # Medium risk now, so a terminal holding it isn't flagged for inheritance.
+        g = self.grant("com.apple.Notes", client="com.apple.Terminal")
+        self.assertEqual(g.risk, "medium")
+        self.assertNotIn(check_user.FLAG_TERMINAL, g.flags)
+
+    def test_terminal_controlling_finder_gets_both(self):
+        g = self.grant("com.apple.finder", client="com.apple.Terminal")
+        self.assertIn(check_user.FLAG_TERMINAL, g.flags)
+        self.assertIn(check_user.FLAG_AUTOMATES_FINDER, g.flags)
+
+    def test_denied_not_flagged(self):
+        g = self.grant("com.apple.Terminal", auth_value=0)
+        self.assertEqual(g.risk, "high")
+        self.assertEqual(g.flags, [])
+
+    def test_unknown_target_type_stays_high(self):
+        # Can't tell what it controls: don't hide it.
+        g = self.grant("com.apple.Notes", indirect_object_identifier_type=3)
+        self.assertEqual(g.risk, "high")
+
+    def test_no_target_stays_high(self):
+        g = self.grant("UNUSED")
+        self.assertEqual(g.risk, "high")
+
+    def test_flag_wording(self):
+        self.assertIn("Full Disk Access", check_user.FLAG_AUTOMATES_TERMINAL)
+        self.assertIn("login items", check_user.FLAG_AUTOMATES_SYSTEM_EVENTS)
+        self.assertIn("Accessibility", check_user.FLAG_AUTOMATES_SYSTEM_EVENTS)
