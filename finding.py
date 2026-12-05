@@ -1,0 +1,41 @@
+"""Shared records that every check returns and the report reads."""
+
+from dataclasses import asdict, dataclass, field
+from typing import List
+
+
+@dataclass
+class Grant:
+    """One row of a TCC database, plus what tccaudit worked out about it."""
+
+    database: str            # "user" or "system"
+    service: str             # raw name, e.g. "kTCCServiceCamera"
+    service_label: str = ""  # plain words, e.g. "Camera"
+    client: str = ""         # bundle ID or path, as stored
+    client_type: str = ""    # "bundle id", "path", or "type N"
+    target: str = ""         # the controlled app, for Automation (Lesson 4)
+    allowed: str = ""        # "allowed", "denied", or "value N"
+    reason: str = ""         # why, e.g. "answered the prompt", or "reason N"
+    last_modified: str = ""  # local time, "YYYY-MM-DD HH:MM"
+    client_path: str = ""    # where the client is on disk; "" if not found
+    signature: str = ""      # category from signing.py
+    signer: str = ""         # who signed it, if anyone
+    flags: List[str] = field(default_factory=list)
+    error: str = ""          # set when the row couldn't be understood
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class Section:
+    """All grants from one database, plus what to tell the reader about it."""
+
+    key: str
+    title: str
+    explanation: str
+    grants: List[Grant]
+    skipped: str = ""        # non-empty = check couldn't run; the reason why
+
+    def to_dict(self) -> dict:
+        return asdict(self)
