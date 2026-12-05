@@ -202,7 +202,12 @@ sqlite3 -readonly "/Library/Application Support/com.apple.TCC/TCC.db" \
 ```
 
 You should find `com.apple.Terminal` there, with the same `auth_value` as the
-allowed rows you saw in your own database. Lesson 2 covers this database
+allowed rows you saw in your own database. Look at its `auth_reason` too:
+you switched Terminal on in System Settings, so compare it with what you
+recorded in step 3.5.
+
+If you get `unable to open database file` here, check the path's spelling.
+SQLite gives that same error for a misspelled path as for a blocked one. Lesson 2 covers this database
 properly.
 
 ## 4. The attacker's view
