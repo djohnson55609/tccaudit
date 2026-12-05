@@ -1,4 +1,5 @@
 import os
+import plistlib
 import tempfile
 import unittest
 
@@ -178,6 +179,46 @@ class InheritanceFlagTests(unittest.TestCase):
         self.assertIn(check_user.FLAG_REMOTE_LOGIN, self.flags(
             service="kTCCServiceSystemPolicyAllFiles",
             client="/usr/libexec/sshd-keygen-wrapper", client_type=1))
+
+    # --- Lesson 2 review ---
+
+    def test_python_app_bundles(self):
+        # com.apple.python3 confirmed on this Mac (CLT Python.app);
+        # org.python.python is python.org/Homebrew framework Python.
+        for bundle in ("com.apple.python3", "org.python.python"):
+            self.assertIn(check_user.FLAG_INTERPRETER, self.flags(
+                service="kTCCServiceAccessibility", client=bundle), bundle)
+
+    def test_more_interpreters(self):
+        for name in ("python3.13t", "pythonw", "ruby3.3", "csh", "tcsh", "fish",
+                     "pwsh", "lua5.4"):
+            self.assertIn(check_user.FLAG_INTERPRETER, self.flags(
+                service="kTCCServiceSystemPolicyAllFiles", client="/opt/bin/" + name,
+                client_type=1), name)
+
+    def test_interpreter_medium_risk_not_flagged(self):
+        self.assertEqual(self.flags(service="kTCCServiceCamera",
+                                    client="/usr/bin/python3", client_type=1), [])
+
+    def test_remote_login_medium_risk_not_flagged(self):
+        self.assertEqual(self.flags(service="kTCCServiceSystemPolicyDownloadsFolder",
+                                    client="/usr/libexec/sshd-keygen-wrapper",
+                                    client_type=1), [])
+
+    def test_vscode_counts_as_terminal(self):
+        self.assertIn(check_user.FLAG_TERMINAL, self.flags(
+            service="kTCCServiceSystemPolicyAllFiles", client="com.microsoft.VSCode"))
+
+    def test_terminal_stored_as_path(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        app = os.path.join(tmp.name, "kitty.app")
+        os.makedirs(os.path.join(app, "Contents", "MacOS"))
+        with open(os.path.join(app, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleIdentifier": "net.kovidgoyal.kitty"}, f)
+        for client in (app, os.path.join(app, "Contents", "MacOS", "kitty")):
+            self.assertIn(check_user.FLAG_TERMINAL, self.flags(
+                service="kTCCServiceAccessibility", client=client, client_type=1), client)
 
     def test_ordinary_app_with_fda_not_flagged(self):
         self.assertEqual(self.flags(service="kTCCServiceSystemPolicyAllFiles",

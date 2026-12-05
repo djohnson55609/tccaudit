@@ -75,6 +75,13 @@ class MainTests(unittest.TestCase):
         self.assertIn("! a terminal holds this", out)
         self.assertNotIn("com.example.allowed", out)
 
+    def test_user_skipped_system_still_shown(self):
+        os.remove(os.path.join(self.home, "Library", "Application Support",
+                               "com.apple.TCC", "TCC.db"))
+        out = self.run_main()[1]
+        self.assertIn("skipped: not found", out)
+        self.assertIn("com.apple.Terminal", out)
+
     def test_system_skipped_user_still_shown(self):
         out = self.run_main(system_db=os.path.join(self.home, "nope.db"))[1]
         self.assertIn("com.example.allowed", out)

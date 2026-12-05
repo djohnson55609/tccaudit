@@ -27,11 +27,20 @@ NOT_FOUND = "not found"
 TERMINALS = frozenset([
     "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable",
     "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty",
-    "com.github.wez.wezterm",
+    "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby",
+    "com.microsoft.VSCode",  # its built-in terminal inherits VS Code's grants
 ])
+# Interpreters as program files (path clients). Versioned names count too:
+# python3.11, python3.13t (free-threaded), perl5.30, ruby3.3, lua5.4.
 INTERPRETERS = re.compile(
-    r"(sh|bash|zsh|dash|ksh|python|python\d+(\.\d+)?|perl|perl\d+(\.\d+)*|"
-    r"ruby|osascript|node|java|php|tclsh)")
+    r"(sh|bash|zsh|dash|ksh|csh|tcsh|fish|pwsh|osascript|node|java|php|tclsh"
+    r"|pythonw?(\d+(\.\d+)?t?)?|perl(\d+(\.\d+)*)?|ruby(\d+(\.\d+)*)?"
+    r"|lua(\d+(\.\d+)?)?)")
+# Interpreters as app bundles: framework Pythons run inside Python.app, so TCC
+# records the grant under its bundle ID. com.apple.python3 is Apple's Command
+# Line Tools Python (confirmed on this Mac); org.python.python is python.org's
+# and Homebrew's.
+INTERPRETER_BUNDLES = frozenset(["com.apple.python3", "org.python.python"])
 # What macOS grants FDA to when Sharing > Remote Login has
 # "Allow full disk access for remote users" switched on.
 REMOTE_LOGIN = "/usr/libexec/sshd-keygen-wrapper"
@@ -70,14 +79,31 @@ def path_flags(path: str) -> List[str]:
     return flags
 
 
+def _bundle_of(path: str) -> str:
+    """The bundle ID of the .app a path is in (or is), or ""."""
+    parts = path.rstrip("/").split("/")
+    for i, part in enumerate(parts):
+        if part.endswith(".app"):
+            return clients.bundle_id("/".join(parts[:i + 1]))
+    return ""
+
+
 def inheritance_flags(client: str, client_type) -> List[str]:
-    if client_type == 0 and client in TERMINALS:
-        return [FLAG_TERMINAL]
-    if client_type == 1:
+    if client_type == 0:
+        bundle = client
+    elif client_type == 1:
         if client == REMOTE_LOGIN:
             return [FLAG_REMOTE_LOGIN]
         if INTERPRETERS.fullmatch(os.path.basename(client)):
             return [FLAG_INTERPRETER]
+        # A self-built or unsigned terminal is stored by path, not bundle ID.
+        bundle = _bundle_of(client)
+    else:
+        return []
+    if bundle in TERMINALS:
+        return [FLAG_TERMINAL]
+    if bundle in INTERPRETER_BUNDLES:
+        return [FLAG_INTERPRETER]
     return []
 
 

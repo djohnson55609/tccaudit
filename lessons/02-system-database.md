@@ -24,9 +24,10 @@ and holds the most powerful permissions macOS has:
 | `kTCCServiceEndpointSecurityClient` | Full Disk Access (security tools) | Watch every process start, file open and more: how antivirus/EDR products see the system |
 | `kTCCServiceSystemPolicyAppBundles` | App Management | Modify or delete other apps |
 
-macOS lets only `tccd` change this file. You'll read it, and change it only
-through System Settings and `tccutil`, the supported ways. Never by writing to
-it.
+`tccd` is the process meant to change this file; macOS protects it from
+other writers, even root. (Exactly how isn't visible on this Mac: there's no
+SIP flag on the folder. We don't test it by trying to write.) You'll read it,
+and change it only through System Settings and `tccutil`, the supported ways.
 
 ## 2. What you already know
 
@@ -34,7 +35,7 @@ it.
 |-------|---------|-------|
 | Full Disk Access | `SeBackupPrivilege` (read any file regardless of ACLs) | `CAP_DAC_READ_SEARCH` |
 | Accessibility | UI Automation; `UIAccess` apps that can drive other windows | X11: any client can drive any window; Wayland: blocked unless the compositor allows it |
-| Input Monitoring | Nothing: any program can install a keyboard hook (`SetWindowsHookEx`) | X11: any client can read keys; the `input` group can read `/dev/input/*` |
+| Input Monitoring | Nothing: any program can install a keyboard hook (`SetWindowsHookEx`), though it can't see input to elevated (admin) windows | X11: any client can read keys; the `input` group can read `/dev/input/*` |
 | Screen Recording | Nothing: any program can capture the screen | X11: open to all clients; Wayland: the screencast portal asks |
 | Endpoint Security | ETW and kernel callbacks used by EDR | eBPF, `fanotify`, auditd |
 
@@ -162,9 +163,12 @@ This time your windows are in it.
 
 ```bash
 tccutil reset ScreenCapture com.apple.Terminal
-rm -r ~/tccaudit-lab
+rm ~/tccaudit-lab/shot.png ~/tccaudit-lab/shot2.png
+rmdir ~/tccaudit-lab
 ```
 
+- The lab's files are deleted by name, and `rmdir` removes the folder only
+  if it's empty, so nothing else in it can be lost.
 - `tccutil reset SERVICE BUNDLE_ID` removes that one app's grant for that one
   service. `ScreenCapture` is the service name without `kTCCService`.
 - Without the bundle ID it would reset Screen Recording for **every** app.
@@ -185,8 +189,10 @@ Screen Recording list in System Settings.
 ## 4. The attacker's view
 
 - **Accessibility + Input Monitoring = keylogger and remote hands.** With
-  Accessibility, malware can read other windows and click "Allow" on prompts
-  for itself. That's why it's the grant attackers most want users to approve.
+  Accessibility, malware can read other windows and drive other apps. (It
+  can't click "Allow" on TCC prompts for itself: since macOS 10.14, consent
+  prompts ignore synthetic clicks. Older malware did exactly that.) That's
+  why it's the grant attackers most want users to approve.
 - **Screen Recording = see everything**: passwords as you type them into
   fields that show them, messages, documents.
 - **Full Disk Access = read everything, including the TCC databases** (so

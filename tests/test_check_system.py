@@ -42,9 +42,21 @@ class SystemSectionTests(unittest.TestCase):
         self.assertEqual([g.client for g in self.section(allowed_only=True).grants], ["a"])
 
     def test_default_path_is_the_real_system_database(self):
-        # Only checks the constant; never opens it.
-        self.assertEqual(check_system.SYSTEM_DB,
-                         "/Library/Application Support/com.apple.TCC/TCC.db")
+        # A fake reader records the path; the real database is never opened.
+        seen = []
+
+        def reader(path):
+            seen.append(path)
+            return []
+        check_system.system_section(signer=signer, app_dirs=[], reader=reader)
+        self.assertEqual(seen, ["/Library/Application Support/com.apple.TCC/TCC.db"])
+
+    def test_corrupt_database_skipped(self):
+        with open(self.path, "wb") as f:
+            f.write(b"not sqlite" * 100)
+        s = self.section()
+        self.assertEqual(s.grants, [])
+        self.assertTrue(s.skipped)
 
 
 if __name__ == "__main__":

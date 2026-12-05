@@ -17,7 +17,7 @@ def default_app_dirs(home: str) -> List[str]:
             os.path.join(home, "Applications")]
 
 
-def _bundle_id(app: str) -> str:
+def bundle_id(app: str) -> str:
     info_path = os.path.join(app, "Contents", "Info.plist")
     # Regular files only: ~/Applications is user-writable, and opening a
     # named pipe placed here would block forever.
@@ -49,9 +49,9 @@ def build_index(app_dirs: List[str]) -> Dict[str, str]:
             path = os.path.join(folder, name)
             if not name.endswith(".app") or not os.path.isdir(path):
                 continue
-            bundle_id = _bundle_id(path)
-            if bundle_id and bundle_id not in index:
-                index[bundle_id] = path
+            bundle = bundle_id(path)
+            if bundle and bundle not in index:
+                index[bundle] = path
     return index
 
 
