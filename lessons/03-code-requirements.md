@@ -263,17 +263,56 @@ That's an **orphaned grant**. It's harmless while nothing has that bundle ID
 *and* satisfies the requirement. A Developer ID requirement would let a
 later app from the same developer pick it up again.
 
-### 3.7 Clean up
+### 3.7 Clean up, and why the order matters
+
+Try the obvious reset first:
 
 ```bash
 tccutil reset SystemPolicyDocumentsFolder com.tccaudit.lab.peek
-rm ~/tccaudit-lab/peek.swift ~/tccaudit-lab/peek.log
+```
+
+It fails with `No such bundle identifier "com.tccaudit.lab.peek" … (OSStatus
+error -10814)`. `tccutil` doesn't look the bundle ID up in the TCC database.
+It asks **Launch Services**, macOS's registry of installed apps, to find an
+app with that ID, and you just deleted it. (-10814 is Launch Services'
+"application not found".) So **once an app is gone, `tccutil` can't remove
+its grants by bundle ID.** Never fall back to `tccutil reset
+SystemPolicyDocumentsFolder` without the ID: that wipes the Documents grant of
+every app.
+
+The fix is to give Launch Services something to find again: a stub app with
+the same bundle ID. It doesn't need to do anything.
+
+```bash
+mkdir -p ~/Applications/TCCAuditPeek.app/Contents/MacOS
+nano ~/Applications/TCCAuditPeek.app/Contents/Info.plist   # paste the same Info.plist as in 3.3
+printf 'int main(void){return 0;}\n' | clang -x c -o ~/Applications/TCCAuditPeek.app/Contents/MacOS/peek -
+codesign -s - ~/Applications/TCCAuditPeek.app
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -f ~/Applications/TCCAuditPeek.app
+```
+
+- `clang -x c … -` compiles a C program that just returns, read from stdin
+  (`-`). Its only job is to make the bundle a real app.
+- `lsregister -f` tells Launch Services about the app now, instead of
+  waiting for it to notice.
+
+Now the reset works. Then remove the stub (unregistering it first) and the
+lab files:
+
+```bash
+tccutil reset SystemPolicyDocumentsFolder com.tccaudit.lab.peek
+"$LSREGISTER" -u ~/Applications/TCCAuditPeek.app
+rm -r ~/Applications/TCCAuditPeek.app
+rm -f ~/tccaudit-lab/peek.swift ~/tccaudit-lab/peek.log
 rmdir ~/tccaudit-lab
 sqlite3 -readonly "$TCCDB" "select count(*) from access where client = 'com.tccaudit.lab.peek';"
 ```
 
-The last command should print `0`. As in Lesson 2, `tccutil` is given the
-bundle ID, so only Peek's grant is touched.
+The last command should print `0`. The lesson for real life: **reset an
+app's grants before you delete it.** A grant left behind can only be removed
+by reinstalling (or faking) the app, or by resetting that service for every
+app.
 
 ### 3.8 Bring back
 
@@ -285,7 +324,8 @@ bundle ID, so only Peek's grant is touched.
 5. After re-signing: did it prompt again, what did the log say, and what
    happened to the row and its requirement?
 6. After deleting the app: was the row still there?
-7. Anything that differed from this guide.
+7. Did the stub app make `tccutil reset` work?
+8. Anything that differed from this guide.
 
 ## 4. The attacker's view
 
