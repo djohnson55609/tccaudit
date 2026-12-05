@@ -15,16 +15,23 @@ MISSING = "missing"          # the program file doesn't exist
 SCRIPT = "not-a-binary"      # a script (#!); scripts aren't code-signed
 UNKNOWN = "unknown"          # codesign failed or said something unexpected
 
-# A runner takes argv and returns (exit code, stdout + stderr).
-Runner = Callable[[List[str]], Tuple[int, str]]
+# A runner takes argv (and optional stdin bytes) and returns
+# (exit code, stdout + stderr).
+Runner = Callable[..., Tuple[int, str]]
 
 
-def run_command(args: List[str]) -> Tuple[int, str]:
+def run_command(args: List[str], input_bytes: Optional[bytes] = None) -> Tuple[int, str]:
+    # No input means an empty stdin, never the keyboard: a tool waiting to
+    # read would hang the scan.
+    if input_bytes is None:
+        result = subprocess.run(args, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=10)
+    else:
+        result = subprocess.run(args, input=input_bytes,
+                                capture_output=True, timeout=10)
     # errors="replace": a hostile file name can put invalid UTF-8 in the
-    # output; show it as � rather than crash the scan.
-    result = subprocess.run(args, capture_output=True, text=True,
-                            errors="replace", timeout=10)
-    return result.returncode, result.stdout + result.stderr
+    # output; show it as \ufffd rather than crash the scan.
+    return result.returncode, (result.stdout + result.stderr).decode("utf-8", "replace")
 
 
 def _is_script(path: str) -> bool:

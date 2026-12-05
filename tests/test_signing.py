@@ -142,6 +142,16 @@ class AppBundleTests(unittest.TestCase):
 
 
 class RunCommandTests(unittest.TestCase):
+    def test_passes_stdin_bytes(self):
+        code, output = signing.run_command(["/bin/cat"], input_bytes=b"\xfa\xde hi")
+        self.assertEqual(code, 0)
+        self.assertTrue(output.endswith(" hi"), output)
+
+    def test_no_input_means_empty_stdin(self):
+        # Must never wait for the keyboard.
+        code, output = signing.run_command(["/bin/cat"])
+        self.assertEqual((code, output), (0, ""))
+
     def test_tolerates_invalid_utf8_output(self):
         # \377 is never valid UTF-8; decoding must not raise.
         code, output = signing.run_command(["/bin/sh", "-c", "printf 'a\\377b' >&2"])
