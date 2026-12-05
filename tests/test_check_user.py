@@ -458,8 +458,6 @@ class UserSectionTests(unittest.TestCase):
         self.assertEqual(len(self.section().grants), 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 def automation(**kw):
@@ -664,3 +662,23 @@ class AutomationRiskAndFlagTests(unittest.TestCase):
         self.assertIn("Full Disk Access", check_user.FLAG_AUTOMATES_TERMINAL)
         self.assertIn("login items", check_user.FLAG_AUTOMATES_SYSTEM_EVENTS)
         self.assertIn("Accessibility", check_user.FLAG_AUTOMATES_SYSTEM_EVENTS)
+
+    # --- Lesson 4 review ---
+
+    def test_broken_target_flagged(self):
+        class Broken(ToolRunner):
+            def __call__(self, args, input_bytes=None):
+                if args[0] == "codesign" and args[3] == TARGET_APP:
+                    self.calls.append("codesign")
+                    return 1, "Target.app: a sealed resource is missing or invalid"
+                return ToolRunner.__call__(self, args, input_bytes)
+        g = check_user.rows_to_grants([automation()], "user", FakeSigner(),
+                                      AutomationTargetTests.INDEX, runner=Broken(),
+                                      nested_dirs=())[0]
+        self.assertEqual(g.target_check, "signature broken")
+        self.assertIn(check_user.FLAG_TARGET_BROKEN, g.flags)
+        self.assertNotIn(check_user.FLAG_BROKEN, g.flags)   # the client is fine
+
+
+if __name__ == "__main__":
+    unittest.main()

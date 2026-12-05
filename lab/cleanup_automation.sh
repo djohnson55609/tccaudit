@@ -38,7 +38,8 @@ if ! others=$(sqlite3 -batch -init /dev/null -readonly "$USERDB" \
     "select count(*) from access where service = 'kTCCServiceAppleEvents'
      and client = 'com.apple.Terminal'
      and indirect_object_identifier <> 'com.apple.finder';" 2>/dev/null); then
-    echo "can't read your TCC database: give Terminal Full Disk Access" >&2
+    echo "can't read your TCC database (does Terminal have Full Disk" >&2
+    echo "Access? Lesson 1)" >&2
     exit 1
 fi
 case "$others" in
@@ -57,21 +58,22 @@ remove_lab_files() {
 }
 
 if [ "$others" -gt 0 ] && [ "$all" = no ]; then
-    echo "Terminal controls $others other app(s) too, and tccutil would reset"
-    echo "those as well. Instead, switch Finder off in System Settings →"
-    echo "Privacy & Security → Automation → Terminal. The row stays, as a"
-    echo "denial, which tccaudit lists without flagging."
-    echo "(To reset all of Terminal's Automation anyway:"
-    echo " $0 --all-terminal-automation)"
-    remove_lab_files
+    echo "Terminal has $others other Automation entr$([ "$others" -eq 1 ] && echo y || echo ies)"
+    echo "(allowed or denied), and tccutil would reset those as well. Instead,"
+    echo "switch Finder off in System Settings → Privacy & Security →"
+    echo "Automation → Terminal. The row stays, as a denial, which tccaudit"
+    echo "lists without flagging. Then run this again with"
+    echo "--all-terminal-automation if you want a full reset, or delete the"
+    echo "marker to finish: rm $MARKER && rmdir $LAB"
+    # The marker stays, so --all-terminal-automation still works afterwards.
     exit 0
 fi
 
 planted=$(stat -f '%Sm' "$MARKER")
 echo "The lab was planted on $planted."
 if [ "$others" -gt 0 ]; then
-    echo "This resets ALL of Terminal's Automation grants: Finder and $others"
-    echo "other app(s). Each will ask again the next time Terminal controls it."
+    echo "This resets ALL of Terminal's Automation entries: Finder's and $others"
+    echo "other(s). Each app will ask again the next time Terminal controls it."
 else
     echo "This resets Terminal's Automation grants (only Finder's exists)."
 fi

@@ -38,7 +38,7 @@ that isn't an app. Your database has two File Provider rows that do.
 |-------|---------|-------|
 | Apple Events / AppleScript | COM / DCOM automation (`New-Object -ComObject Outlook.Application`) | D-Bus method calls |
 | Scripting another app's interface (System Events + Accessibility) | UI Automation, `SendInput` | `xdotool` on X11 |
-| One TCC prompt per controller → target pair | No per-pair prompt. UIPI only stops a *lower*-integrity process from driving a higher one | X11: nothing stops it. Wayland: blocked unless a portal grants it |
+| One TCC prompt per controller → target pair | No per-pair prompt. UIPI only stops a *lower*-integrity process from driving a higher one | X11: nothing stops it. Wayland: mostly blocked; portals are the sanctioned route (tools like `ydotool` go below the compositor via `uinput`) |
 
 The macOS model is unusual: one consent per *pair* of apps, remembered in a
 database you can read.
@@ -180,7 +180,8 @@ tccutil reset AppleEvents com.apple.Terminal   # don't run this yet
 ```
 
 would remove **every** Automation grant Terminal holds, including the one you
-wrote down in 3.1. And never run `tccutil reset AppleEvents` without a bundle
+wrote down in 3.1. (Whether it also touches rows where Terminal is the
+*target* isn't documented; we haven't tested it.) And never run `tccutil reset AppleEvents` without a bundle
 ID: that wipes Automation for every app on the Mac.
 
 Choose one:

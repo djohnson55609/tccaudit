@@ -31,6 +31,8 @@ FLAG_BROKEN = "the app's signature is broken: it was modified after it was signe
 FLAG_TARGET_MISMATCH = ("the app being controlled doesn't satisfy the requirement "
                         "stored for it: replaced, re-signed, or a different app "
                         "using the same bundle ID")
+FLAG_TARGET_BROKEN = ("the app being controlled has a broken signature: it was "
+                      "modified after it was signed")
 
 # Lesson 4: what controlling each target reaches (from their scripting
 # dictionaries on this Mac: Terminal "do script"; System Events "login item",
@@ -282,6 +284,8 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
                 g.flags.append(FLAG_BROKEN)
             if g.target_check == csreq.MISMATCH:
                 g.flags.append(FLAG_TARGET_MISMATCH)
+            elif g.target_check == csreq.BROKEN:
+                g.flags.append(FLAG_TARGET_BROKEN)
             if automation:
                 g.flags.extend(target_flags(g.target))
             # Orphan only when we can judge: a bundle ID with a non-Apple

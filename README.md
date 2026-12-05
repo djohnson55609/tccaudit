@@ -13,14 +13,14 @@ Terminal, then added to the tool. It's the companion to `pershunt`: pershunt
 shows what starts automatically, tccaudit shows what those programs are
 allowed to do.
 
-**Status:** Lesson 4 in progress.
+**Status:** Lessons 1–4 done; Lesson 5 next.
 
 | Lesson | Topic | Status |
 |--------|-------|--------|
 | 1 | The user TCC database; Full Disk Access | done |
 | 2 | The system database; what each service protects | done |
 | 3 | Code requirements: grants tied to signatures | done |
-| 4 | Automation (Apple Events) | in progress |
+| 4 | Automation (Apple Events) | done |
 | 5 | Inheritance and the attacker's view | |
 | 6 | Snapshots and diff | |
 
@@ -131,7 +131,8 @@ Sample output (placeholder data):
   Accessibility keystrokes and clicks in any app), **controls the Finder**
   (open, copy, move and delete your files), **controls Shortcuts** (run any
   of your shortcuts, including shell-script ones), and **the app being
-  controlled doesn't satisfy the requirement stored for it**.
+  controlled doesn't satisfy the requirement stored for it** or **has a
+  broken signature**.
 
 "Read-only" means the database contents: it is opened with SQLite's
 `mode=ro` and never copied. If macOS keeps the live database in WAL mode,
@@ -167,7 +168,10 @@ holds: there's no per-target reset. So while Terminal controls anything
 besides Finder, `cleanup_automation.sh` only tells you to switch Finder off
 in System Settings (the row stays, as a denial, and isn't flagged).
 `--all-terminal-automation` resets all of Terminal's Automation, after
-saying how many other grants that removes and asking.
+saying how many other entries (Terminal as the controller) that removes and
+asking; the explain-only run keeps the lab marker so this still works
+afterwards. Whether `tccutil` also resets rows where Terminal is the
+*target* is undocumented and untested.
 
 `tccutil reset` finds apps through Launch Services, so it can't reset a
 deleted app's grant by bundle ID (`OSStatus error -10814`). `cleanup_peek.sh`
