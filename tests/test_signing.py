@@ -169,5 +169,135 @@ class ConstantsTests(unittest.TestCase):
         )
 
 
+# Real shapes, from `codesign -dv --verbose=4` on this Mac (2026-12-05).
+RUNTIME_DV = (
+    "Executable=/Applications/Example.app/Contents/MacOS/Example\n"
+    "Identifier=com.example.app\n"
+    "Format=app bundle with Mach-O universal (x86_64 arm64)\n"
+    "CodeDirectory v=20500 size=480 flags=0x10000(runtime) hashes=4+7 location=embedded\n"
+    "Runtime Version=26.0.0\n"
+    "Executable Segment flags=0x1\n"
+)
+NO_RUNTIME_DV = (
+    "Executable=/Users/alice/tool\n"
+    "CodeDirectory v=20400 size=456 flags=0x2(adhoc) hashes=8+2 location=embedded\n"
+    "Signature=adhoc\n"
+    "Executable Segment flags=0x1\n"
+)
+BOTH_DV = ("CodeDirectory v=20500 size=456 flags=0x10002(adhoc,runtime) "
+           "hashes=8+2 location=embedded\n")
+# codesign writes the plist to stdout and "Executable=" to stderr; the
+# runner joins stdout + stderr.
+ENTITLEMENTS_XML = (
+    '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC '
+    '"-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+    '<plist version="1.0"><dict>'
+    '<key>com.apple.security.cs.allow-jit</key><true/>'
+    '<key>com.apple.security.cs.disable-library-validation</key><true/>'
+    '<key>com.apple.security.get-task-allow</key><false/>'
+    '<key>com.apple.application-identifier</key><string>ABCDE12345.com.example.app</string>'
+    '</dict></plist>'
+    "Executable=/Applications/Example.app/Contents/MacOS/Example\n"
+)
+NO_ENTITLEMENTS = "Executable=/Users/alice/tool\n"
+
+
+class ScriptedRunner:
+    """Answers the two `codesign` commands code_traits runs."""
+
+    def __init__(self, dv=(0, ""), ents=(0, ""), raises=None):
+        self.dv = dv
+        self.ents = ents
+        self.raises = raises
+        self.calls = []
+
+    def __call__(self, args):
+        self.calls.append(args)
+        if self.raises is not None:
+            raise self.raises
+        return self.ents if "--entitlements" in args else self.dv
+
+
+class CodeTraitsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.app = os.path.join(tmp.name, "Example.app")
+        os.makedirs(os.path.join(self.app, "Contents", "MacOS"))
+
+    def traits(self, **kw):
+        return signing.code_traits(self.app, ScriptedRunner(**kw))
+
+    def test_runtime_on(self):
+        self.assertIs(self.traits(dv=(0, RUNTIME_DV)).runtime, True)
+
+    def test_runtime_off(self):
+        self.assertIs(self.traits(dv=(0, NO_RUNTIME_DV)).runtime, False)
+
+    def test_runtime_among_other_flags(self):
+        self.assertIs(self.traits(dv=(0, BOTH_DV)).runtime, True)
+
+    def test_segment_flags_line_is_not_the_code_flags(self):
+        # Only the CodeDirectory line counts.
+        out = "Executable Segment flags=0x10000\n"
+        self.assertIsNone(self.traits(dv=(0, out)).runtime)
+
+    def test_unparseable_flags_is_unknown(self):
+        out = "CodeDirectory v=20500 size=480 flags=0xZZ(runtime) hashes=4+7\n"
+        self.assertIsNone(self.traits(dv=(0, out)).runtime)
+
+    def test_unsigned_is_unknown_not_false(self):
+        out = "/Users/alice/tool: code object is not signed at all\n"
+        self.assertIsNone(self.traits(dv=(1, out)).runtime)
+
+    def test_entitlements_true_keys_only(self):
+        t = self.traits(dv=(0, RUNTIME_DV), ents=(0, ENTITLEMENTS_XML))
+        self.assertEqual(t.entitlements, frozenset([
+            "com.apple.security.cs.allow-jit",
+            "com.apple.security.cs.disable-library-validation"]))
+
+    def test_no_entitlements_is_empty_not_unknown(self):
+        t = self.traits(dv=(0, RUNTIME_DV), ents=(0, NO_ENTITLEMENTS))
+        self.assertEqual(t.entitlements, frozenset())
+
+    def test_entitlements_failure_is_unknown(self):
+        out = "/Users/alice/tool: code object is not signed at all\n"
+        self.assertIsNone(self.traits(ents=(1, out)).entitlements)
+
+    def test_malformed_plist_is_unknown(self):
+        bad = '<?xml version="1.0"?><plist version="1.0"><dict><key>x</key></plist>'
+        self.assertIsNone(self.traits(ents=(0, bad)).entitlements)
+
+    def test_plist_that_is_not_a_dict_is_unknown(self):
+        arr = '<?xml version="1.0"?><plist version="1.0"><array/></plist>'
+        self.assertIsNone(self.traits(ents=(0, arr)).entitlements)
+
+    def test_entity_declarations_are_refused(self):
+        evil = ('<?xml version="1.0"?><!DOCTYPE plist [<!ENTITY x "yes">]>'
+                '<plist version="1.0"><dict><key>&x;</key><true/></dict></plist>')
+        self.assertIsNone(self.traits(ents=(0, evil)).entitlements)
+
+    def test_runs_codesign_with_expected_arguments(self):
+        runner = ScriptedRunner(dv=(0, RUNTIME_DV), ents=(0, NO_ENTITLEMENTS))
+        signing.code_traits(self.app, runner)
+        self.assertEqual(runner.calls, [
+            ["codesign", "-dv", "--verbose=4", self.app],
+            ["codesign", "-d", "--entitlements", "-", "--xml", self.app]])
+
+    def test_runner_errors_are_unknown(self):
+        for exc in (OSError("boom"), subprocess.TimeoutExpired("codesign", 10)):
+            t = self.traits(raises=exc)
+            self.assertIsNone(t.runtime)
+            self.assertIsNone(t.entitlements)
+
+    def test_missing_or_relative_path_runs_nothing(self):
+        for path in (None, "Example.app", self.app + "-gone"):
+            runner = ScriptedRunner()
+            t = signing.code_traits(path, runner)
+            self.assertEqual(runner.calls, [])
+            self.assertIsNone(t.runtime)
+            self.assertIsNone(t.entitlements)
+
+
 if __name__ == "__main__":
     unittest.main()

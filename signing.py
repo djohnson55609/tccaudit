@@ -4,8 +4,12 @@ Copied from pershunt and extended for .app bundles.
 """
 
 import os
+import plistlib
+import re
 import subprocess
-from typing import Callable, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Callable, FrozenSet, List, Optional, Tuple
+from xml.parsers.expat import ExpatError
 
 APPLE = "apple"              # Apple's own code ("Software Signing")
 DEVELOPER = "developer"      # signed with a real identity, e.g. a Developer ID
@@ -77,3 +81,67 @@ def check_signature(path: Optional[str], runner: Runner = run_command) -> Tuple[
                 return APPLE, signer
             return DEVELOPER, signer
     return UNKNOWN, ""
+
+
+# --- Lesson 5: what makes a program borrowable ---------------------------
+
+RUNTIME_FLAG = 0x10000   # "flags=0x10000(runtime)": the hardened runtime
+
+# Only the CodeDirectory line: "Executable Segment flags=" is something else.
+_CODE_FLAGS = re.compile(r"^CodeDirectory\b.*\bflags=0x([0-9a-fA-F]+)\(", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class CodeTraits:
+    """What a signature says about how open a program is to borrowed code.
+
+    None always means "couldn't tell", which must never raise a flag.
+    """
+
+    runtime: Optional[bool] = None                  # hardened runtime on?
+    entitlements: Optional[FrozenSet[str]] = None   # keys whose value is true
+
+
+def _runtime(output: str) -> Optional[bool]:
+    match = _CODE_FLAGS.search(output)
+    if not match:
+        return None
+    return bool(int(match.group(1), 16) & RUNTIME_FLAG)
+
+
+def _entitlements(code: int, output: str) -> Optional[FrozenSet[str]]:
+    if code != 0:
+        return None
+    start = output.find("<?xml")
+    if start < 0:
+        start = output.find("<plist")
+    if start < 0:
+        # Signed, but no entitlements at all: codesign prints only the
+        # "Executable=" line.
+        return frozenset()
+    end = output.find("</plist>", start)
+    if end < 0:
+        return None
+    try:
+        # plistlib refuses entity declarations and fetches nothing.
+        data = plistlib.loads(output[start:end + len("</plist>")].encode("utf-8"))
+    except (plistlib.InvalidFileException, ExpatError, ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return frozenset(k for k, v in data.items() if isinstance(k, str) and v is True)
+
+
+def code_traits(path: Optional[str], runner: Runner = run_command) -> CodeTraits:
+    """Read the hardened-runtime flag and entitlements of `path`.
+
+    Runs `codesign` twice, read-only, with `path` as one argv element.
+    """
+    if path is None or not os.path.isabs(path) or not os.path.exists(path):
+        return CodeTraits()
+    try:
+        _, dv = runner(["codesign", "-dv", "--verbose=4", path])
+        code, ents = runner(["codesign", "-d", "--entitlements", "-", "--xml", path])
+    except (OSError, subprocess.TimeoutExpired):
+        return CodeTraits()
+    return CodeTraits(runtime=_runtime(dv), entitlements=_entitlements(code, ents))
