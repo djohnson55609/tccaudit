@@ -30,7 +30,8 @@ macOS protects the TCC databases with TCC itself: reading them needs **Full
 Disk Access** for the app you run `tccaudit` from (Terminal), and `sudo`
 doesn't help. Grant it in System Settings → Privacy & Security → Full Disk
 Access. Be aware of the trade-off: every program started from that terminal
-inherits Full Disk Access. `tccaudit` flags this grant like any other.
+inherits Full Disk Access. That grant is stored in the system database, which
+`tccaudit` reads from Lesson 2 on, and is flagged there like any other.
 
 ## Usage
 
@@ -44,7 +45,9 @@ python3 tccaudit.py --only user     # just the user database
 
 Without Full Disk Access the section reads `skipped: … grant Full Disk Access
 to your terminal …` instead of failing. A misspelled or absent database says
-`not found` instead, so the two causes can't be confused.
+`not found` instead, so the two causes can't be confused. (Verified on the
+real Mac: with Terminal's Full Disk Access switched off, the run prints the
+skipped line and exits normally.)
 
 Sample output (placeholder data):
 
