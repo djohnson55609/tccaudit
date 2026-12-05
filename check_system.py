@@ -5,7 +5,7 @@ from typing import Callable, List, Optional
 
 from check_user import fill_section
 from finding import Section
-from signing import check_signature
+from signing import check_signature, run_command
 from tccdb import SYSTEM_DB, read_access
 
 SYSTEM_EXPLANATION = (
@@ -24,8 +24,9 @@ def system_section(signer: Callable = check_signature,
                    allowed_only: bool = False,
                    reader: Callable = read_access,
                    path: str = SYSTEM_DB,
-                   home: Optional[str] = None) -> Section:
+                   home: Optional[str] = None,
+                   runner: Callable = run_command) -> Section:
     section = Section(key="system", title="Machine-wide grants (system database)",
                       explanation=SYSTEM_EXPLANATION, grants=[])
     return fill_section(section, path, "system", home or os.path.expanduser("~"),
-                        signer, app_dirs, allowed_only, reader)
+                        signer, app_dirs, allowed_only, reader, runner)

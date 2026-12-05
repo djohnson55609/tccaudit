@@ -6,9 +6,10 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Tuple
 
 import clients
+import csreq
 import services
 from finding import Grant, Section
-from signing import ADHOC, UNSIGNED, check_signature
+from signing import ADHOC, MISSING, UNSIGNED, check_signature, run_command
 from tccdb import USER_DB, TCCDBError, read_access
 
 FLAG_ADHOC = "ad-hoc signed client"
@@ -20,7 +21,12 @@ FLAG_TERMINAL = "a terminal holds this: every command run in it inherits the gra
 FLAG_INTERPRETER = "a script interpreter holds this: every script it runs inherits the grant"
 FLAG_REMOTE_LOGIN = "remote login (SSH) sessions inherit this grant"
 
+FLAG_REQ_MISMATCH = ("the app on disk doesn't satisfy this grant's code requirement: "
+                     "replaced, re-signed, or a different app using the same bundle ID")
+FLAG_ORPHAN = "no app with this bundle ID was found: a grant left behind by a deleted app"
+
 NOT_FOUND = "not found"
+APPLE_COMPONENT = "apple (system component)"
 
 # Lesson 2: TCC gives a grant to the *responsible* app, and whatever it starts
 # inherits it. These clients start arbitrary code by design.
@@ -108,12 +114,15 @@ def inheritance_flags(client: str, client_type) -> List[str]:
 
 
 def rows_to_grants(rows: List[dict], database: str, signer: Callable,
-                   index: Dict[str, str]) -> List[Grant]:
+                   index: Dict[str, str], runner: Callable = run_command) -> List[Grant]:
     signatures: Dict[str, Tuple[str, str]] = {}
+    decoded: Dict[bytes, str] = {}
+    checks: Dict[Tuple[str, str], str] = {}
     grants = []
     for row in rows:
         service = str(row["service"])
         client = str(row["client"])
+        client_type = row["client_type"]
         target = row.get("indirect_object_identifier")
         g = Grant(
             database=database,
@@ -121,22 +130,46 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
             service_label=services.label(service),
             risk=services.risk(service),
             client=client,
-            client_type=clients.type_name(row["client_type"]),
+            client_type=clients.type_name(client_type),
             target="" if target in (None, "UNUSED") else str(target),
             allowed=services.describe_value(row["auth_value"]),
             reason=services.describe_reason(row["auth_reason"]),
             last_modified=_date(row.get("last_modified")),
-            client_path=clients.resolve(client, row["client_type"], index),
+            client_path=clients.resolve(client, client_type, index),
         )
+
+        # Lesson 3: the stored requirement says which code the grant is for.
+        blob = row.get("csreq")
+        key = bytes(blob) if isinstance(blob, (bytes, bytearray, memoryview)) else b""
+        if key not in decoded:
+            decoded[key] = csreq.decode(key, runner)
+        g.requirement = decoded[key]
+        apple = csreq.is_apple(g.requirement)
+
+        if not g.client_path and client_type == 0 and g.requirement and not apple:
+            # Not in the usual folders: ask Spotlight before calling it gone.
+            g.client_path = clients.find_elsewhere(client, runner)
+
         if g.client_path:
             # Many grants share one app; codesign is slow, so ask once.
             if g.client_path not in signatures:
                 signatures[g.client_path] = signer(g.client_path)
             g.signature, g.signer = signatures[g.client_path]
+            if g.signature == MISSING:
+                g.requirement_check = csreq.APP_NOT_FOUND
+            else:
+                pair = (g.client_path, g.requirement)
+                if pair not in checks:
+                    checks[pair] = csreq.check(g.client_path, g.requirement, runner)
+                g.requirement_check = checks[pair]
+        elif apple:
+            # Apple's own daemons and services have no app folder.
+            g.signature = APPLE_COMPONENT
+            g.requirement_check = csreq.APP_NOT_FOUND
         else:
-            # Usually an Apple daemon with no app folder. Telling that apart
-            # from a deleted app needs the stored requirement (Lesson 3).
             g.signature = NOT_FOUND
+            g.requirement_check = (csreq.APP_NOT_FOUND if g.requirement
+                                   else csreq.NO_REQUIREMENT)
 
         # A denial is good news: never flag it.
         if services.is_allowed(row["auth_value"]):
@@ -144,10 +177,18 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
                 g.flags.append(FLAG_ADHOC)
             elif g.signature == UNSIGNED:
                 g.flags.append(FLAG_UNSIGNED)
-            if row["client_type"] == 1:
+            if g.requirement_check == csreq.MISMATCH:
+                g.flags.append(FLAG_REQ_MISMATCH)
+            # Orphan only when we can judge: a non-Apple requirement with no
+            # app anywhere, or a path client whose file is gone. A row with
+            # no requirement could be anything.
+            if ((g.signature == NOT_FOUND and g.requirement) or
+                    (client_type == 1 and g.signature == MISSING)):
+                g.flags.append(FLAG_ORPHAN)
+            if client_type == 1:
                 g.flags.extend(path_flags(client))
             if g.risk == "high":
-                g.flags.extend(inheritance_flags(client, row["client_type"]))
+                g.flags.extend(inheritance_flags(client, client_type))
         grants.append(g)
 
     order = {tier: i for i, tier in enumerate(services.TIERS)}
@@ -157,7 +198,8 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
 
 def fill_section(section: Section, path: str, database: str, home: str,
                  signer: Callable, app_dirs: Optional[List[str]],
-                 allowed_only: bool, reader: Callable) -> Section:
+                 allowed_only: bool, reader: Callable,
+                 runner: Callable = run_command) -> Section:
     """Read one database into `section`; a read failure becomes `skipped`."""
     try:
         rows = reader(path)
@@ -168,15 +210,17 @@ def fill_section(section: Section, path: str, database: str, home: str,
         rows = [r for r in rows if services.is_allowed(r["auth_value"])]
     if app_dirs is None:
         app_dirs = clients.default_app_dirs(home)
-    section.grants = rows_to_grants(rows, database, signer, clients.build_index(app_dirs))
+    section.grants = rows_to_grants(rows, database, signer, clients.build_index(app_dirs),
+                                    runner=runner)
     return section
 
 
 def user_section(home: str, signer: Callable = check_signature,
                  app_dirs: Optional[List[str]] = None,
                  allowed_only: bool = False,
-                 reader: Callable = read_access) -> Section:
+                 reader: Callable = read_access,
+                 runner: Callable = run_command) -> Section:
     section = Section(key="user", title="Your privacy grants (user database)",
                       explanation=USER_EXPLANATION, grants=[])
     return fill_section(section, os.path.join(home, USER_DB), "user", home,
-                        signer, app_dirs, allowed_only, reader)
+                        signer, app_dirs, allowed_only, reader, runner)

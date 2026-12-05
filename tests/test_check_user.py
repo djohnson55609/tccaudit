@@ -225,6 +225,129 @@ class InheritanceFlagTests(unittest.TestCase):
                                     client="com.example.backup"), [])
 
 
+BLOB_DEV = b"\xfa\xde\x0c\x00dev"
+BLOB_APPLE = b"\xfa\xde\x0c\x00apple"
+BLOB_OTHER = b"\xfa\xde\x0c\x00other"
+DEV_REQ = 'identifier "com.example.app" and anchor apple generic'
+APPLE_REQ = 'identifier "com.apple.daemon" and anchor apple'
+OTHER_REQ = 'cdhash H"00"'
+
+
+class ToolRunner:
+    """Fakes csreq, codesign --verify and mdfind; records every call."""
+
+    def __init__(self, verify=None, mdfind=""):
+        self.decode = {BLOB_DEV: DEV_REQ, BLOB_APPLE: APPLE_REQ, BLOB_OTHER: OTHER_REQ}
+        self.verify = verify or {}      # (path, requirement) -> exit code
+        self.mdfind = mdfind
+        self.calls = []
+
+    def __call__(self, args, input_bytes=None):
+        self.calls.append(args[0])
+        if args[0] == "csreq":
+            return 0, self.decode[input_bytes] + "\n"
+        if args[0] == "codesign":
+            return self.verify.get((args[3], args[2][3:]), 0), ""
+        if args[0] == "mdfind":
+            return 0, self.mdfind
+        raise AssertionError(args)
+
+
+class RequirementTests(unittest.TestCase):
+    """Lesson 3: each grant checked against its stored code requirement."""
+
+    def grants(self, rows, runner, signer=None, index=None):
+        return check_user.rows_to_grants(
+            rows, "user", signer or FakeSigner(),
+            {"com.example.app": APP} if index is None else index, runner=runner)
+
+    def test_matches(self):
+        runner = ToolRunner()
+        g = self.grants([row(csreq=BLOB_DEV)], runner)[0]
+        self.assertEqual(g.requirement, DEV_REQ)
+        self.assertEqual(g.requirement_check, "matches")
+        self.assertEqual(g.flags, [])
+
+    def test_mismatch_flagged(self):
+        g = self.grants([row(csreq=BLOB_DEV)], ToolRunner(verify={(APP, DEV_REQ): 3}))[0]
+        self.assertEqual(g.requirement_check, "does not match")
+        self.assertEqual(g.flags, [check_user.FLAG_REQ_MISMATCH])
+
+    def test_mismatch_denied_not_flagged(self):
+        g = self.grants([row(csreq=BLOB_DEV, auth_value=0)],
+                        ToolRunner(verify={(APP, DEV_REQ): 3}))[0]
+        self.assertEqual(g.requirement_check, "does not match")
+        self.assertEqual(g.flags, [])
+
+    def test_no_requirement(self):
+        runner = ToolRunner()
+        g = self.grants([row(csreq=None)], runner)[0]
+        self.assertEqual(g.requirement_check, "no requirement stored")
+        self.assertEqual(runner.calls, [])
+
+    def test_apple_component_not_orphan(self):
+        runner = ToolRunner()
+        g = self.grants([row(client="com.apple.daemon", csreq=BLOB_APPLE)], runner)[0]
+        self.assertEqual(g.signature, "apple (system component)")
+        self.assertEqual(g.requirement_check, "app not found")
+        self.assertEqual(g.flags, [])
+        self.assertNotIn("mdfind", runner.calls)
+
+    def test_orphan_flagged(self):
+        runner = ToolRunner(mdfind="")
+        g = self.grants([row(client="com.example.gone", csreq=BLOB_DEV)], runner)[0]
+        self.assertEqual(g.signature, "not found")
+        self.assertEqual(g.requirement_check, "app not found")
+        self.assertEqual(g.flags, [check_user.FLAG_ORPHAN])
+        self.assertIn("mdfind", runner.calls)
+
+    def test_orphan_denied_not_flagged(self):
+        g = self.grants([row(client="com.example.gone", csreq=BLOB_DEV, auth_value=0)],
+                        ToolRunner())[0]
+        self.assertEqual(g.flags, [])
+
+    def test_null_requirement_not_orphan(self):
+        runner = ToolRunner()
+        g = self.grants([row(client="com.example.gone", csreq=None)], runner)[0]
+        self.assertEqual(g.signature, "not found")
+        self.assertEqual(g.flags, [])
+        self.assertEqual(runner.calls, [])
+
+    def test_found_elsewhere_with_spotlight(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        elsewhere = os.path.join(tmp.name, "Gone.app")
+        os.mkdir(elsewhere)
+        signer = FakeSigner()
+        g = self.grants([row(client="com.example.gone", csreq=BLOB_DEV)],
+                        ToolRunner(mdfind=elsewhere + "\n"), signer=signer)[0]
+        self.assertEqual(g.client_path, elsewhere)
+        self.assertEqual(g.requirement_check, "matches")
+        self.assertEqual(g.flags, [])
+        self.assertEqual(signer.calls, [elsewhere])
+
+    def test_missing_path_client_is_orphan(self):
+        signer = FakeSigner({"/Users/alice/bin/tool": ("missing", "")})
+        g = self.grants([row(client="/Users/alice/bin/tool", client_type=1, csreq=BLOB_OTHER)],
+                        ToolRunner(), signer=signer)[0]
+        self.assertEqual(g.requirement_check, "app not found")
+        self.assertIn(check_user.FLAG_ORPHAN, g.flags)
+
+    def test_decoded_once_and_checked_once(self):
+        runner = ToolRunner()
+        self.grants([row(csreq=BLOB_DEV), row(service="kTCCServiceMicrophone", csreq=BLOB_DEV)],
+                    runner)
+        self.assertEqual(runner.calls.count("csreq"), 1)
+        self.assertEqual(runner.calls.count("codesign"), 1)
+
+    def test_same_app_different_requirements_checked_separately(self):
+        runner = ToolRunner(verify={(APP, OTHER_REQ): 3})
+        gs = self.grants([row(csreq=BLOB_DEV),
+                          row(service="kTCCServiceMicrophone", csreq=BLOB_OTHER)], runner)
+        self.assertEqual(sorted(g.requirement_check for g in gs),
+                         ["does not match", "matches"])
+
+
 class UserSectionTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

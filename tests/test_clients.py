@@ -69,6 +69,48 @@ class AppIndexTests(unittest.TestCase):
         self.assertIn("/Users/alice/Applications", dirs)
 
 
+class FindElsewhereTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.app = os.path.join(tmp.name, "Found.app")
+        os.mkdir(self.app)
+
+    def runner(self, output, raises=None):
+        calls = []
+
+        def run(args, input_bytes=None):
+            calls.append(args)
+            if raises:
+                raise raises
+            return 0, output
+        run.calls = calls
+        return run
+
+    def test_first_existing_app(self):
+        run = self.runner("/nope/Gone.app\n" + self.app + "\n")
+        self.assertEqual(clients.find_elsewhere("com.example.x", run), self.app)
+        self.assertEqual(run.calls, [["mdfind", "kMDItemCFBundleIdentifier == 'com.example.x'"]])
+
+    def test_nothing_found(self):
+        self.assertEqual(clients.find_elsewhere("com.example.x", self.runner("")), "")
+
+    def test_non_app_results_ignored(self):
+        self.assertEqual(clients.find_elsewhere("com.example.x",
+                                                self.runner("/usr/bin/true\n")), "")
+
+    def test_unsafe_ids_never_queried(self):
+        for bad in ("a'b", 'a"b', "a\\b", "a*", ""):
+            run = self.runner(self.app)
+            self.assertEqual(clients.find_elsewhere(bad, run), "", bad)
+            self.assertEqual(run.calls, [], bad)
+
+    def test_runner_errors(self):
+        import subprocess
+        for exc in (OSError("x"), subprocess.TimeoutExpired("mdfind", 10)):
+            self.assertEqual(clients.find_elsewhere("com.example.x", self.runner("", exc)), "")
+
+
 class ResolveTests(unittest.TestCase):
     def test_bundle_id_found(self):
         self.assertEqual(clients.resolve("com.example.one", 0,

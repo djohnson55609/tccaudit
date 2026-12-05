@@ -2,7 +2,9 @@
 
 import os
 import plistlib
-from typing import Dict, List
+import re
+import subprocess
+from typing import Callable, Dict, List
 
 TYPE_NAMES = {0: "bundle id", 1: "path"}
 
@@ -66,4 +68,29 @@ def resolve(client: str, client_type, index: Dict[str, str]) -> str:
         return client
     if client_type == 0:
         return index.get(client, "")
+    return ""
+
+
+# Bundle IDs are reverse-DNS: letters, digits, dots, hyphens, underscores.
+# Anything else never reaches mdfind's query language.
+_SAFE_ID = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def find_elsewhere(bundle: str, runner: Callable) -> str:
+    """Ask Spotlight for an app with this bundle ID outside the usual folders.
+
+    Used only before calling a grant orphaned. Returns "" if Spotlight finds
+    nothing, is switched off, or fails.
+    """
+    if not _SAFE_ID.fullmatch(bundle):
+        return ""
+    try:
+        code, output = runner(["mdfind", "kMDItemCFBundleIdentifier == '{}'".format(bundle)])
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if code != 0:
+        return ""
+    for line in output.splitlines():
+        if line.endswith(".app") and os.path.isdir(line):
+            return line
     return ""

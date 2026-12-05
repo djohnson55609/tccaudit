@@ -44,6 +44,16 @@ class FormatTextTests(unittest.TestCase):
                      "com.apple.finder"):
             self.assertIn(text, out)
 
+    def test_requirement_lines(self):
+        out = format_text([section([grant(requirement='identifier "x" and anchor apple',
+                                         requirement_check="matches")])])
+        self.assertIn('    requirement: identifier "x" and anchor apple', out)
+        self.assertIn("    check:     matches", out)
+
+    def test_requirement_escaped(self):
+        out = format_text([section([grant(requirement="x\x1b[8m")])])
+        self.assertNotIn("\x1b", out)
+
     def test_flags_prefixed(self):
         out = format_text([section([grant(flags=["ad-hoc signed client"])])])
         self.assertIn("    ! ad-hoc signed client", out)

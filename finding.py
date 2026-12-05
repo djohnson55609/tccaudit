@@ -21,6 +21,9 @@ class Grant:
     client_path: str = ""    # where the client is on disk; "" if not found
     signature: str = ""      # category from signing.py
     signer: str = ""         # who signed it, if anyone
+    requirement: str = ""    # the grant's stored code requirement, as text
+    requirement_check: str = ""  # matches / does not match / no requirement
+                                 # stored / app not found / unknown (Lesson 3)
     flags: List[str] = field(default_factory=list)
     error: str = ""          # set when the row couldn't be understood
 

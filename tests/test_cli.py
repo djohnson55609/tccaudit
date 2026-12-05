@@ -75,6 +75,24 @@ class MainTests(unittest.TestCase):
         self.assertIn("! a terminal holds this", out)
         self.assertNotIn("com.example.allowed", out)
 
+    def test_runner_reaches_the_checks(self):
+        make_db(self.system_db + "2", [{"service": "kTCCServiceAccessibility",
+                                        "client": "com.example.gone",
+                                        "csreq": b"\xfa\xde\x0c\x00x"}])
+        seen = []
+
+        def runner(args, input_bytes=None):
+            seen.append(args[0])
+            if args[0] == "csreq":
+                return 0, 'identifier "com.example.gone" and anchor apple generic'
+            return 0, ""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tccaudit.main(["--only", "system"], home=self.home, signer=signer, app_dirs=[],
+                          system_db=self.system_db + "2", runner=runner)
+        self.assertEqual(seen, ["csreq", "mdfind"])
+        self.assertIn("! no app with this bundle ID was found", out.getvalue())
+
     def test_user_skipped_system_still_shown(self):
         os.remove(os.path.join(self.home, "Library", "Application Support",
                                "com.apple.TCC", "TCC.db"))

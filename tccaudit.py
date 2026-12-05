@@ -19,16 +19,17 @@ from check_system import system_section  # noqa: E402
 from check_user import user_section  # noqa: E402
 from finding import Section  # noqa: E402
 from report import format_text, to_json  # noqa: E402
-from signing import check_signature  # noqa: E402
+from signing import check_signature, run_command  # noqa: E402
 from tccdb import SYSTEM_DB  # noqa: E402
 
-# Each check takes (home, signer, app_dirs, allowed_only, system_db) and
-# returns Sections. Listed in report order.
+# Each check takes (home, signer, app_dirs, allowed_only, system_db, runner)
+# and returns Sections. Listed in report order.
 CHECKS: Dict[str, Callable[..., List[Section]]] = {
-    "user": lambda home, signer, app_dirs, allowed_only, system_db: [
-        user_section(home, signer, app_dirs, allowed_only)],
-    "system": lambda home, signer, app_dirs, allowed_only, system_db: [
-        system_section(signer, app_dirs, allowed_only, path=system_db, home=home)],
+    "user": lambda home, signer, app_dirs, allowed_only, system_db, runner: [
+        user_section(home, signer, app_dirs, allowed_only, runner=runner)],
+    "system": lambda home, signer, app_dirs, allowed_only, system_db, runner: [
+        system_section(signer, app_dirs, allowed_only, path=system_db, home=home,
+                       runner=runner)],
 }
 
 
@@ -65,7 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
          signer: Callable = check_signature,
          app_dirs: Optional[List[str]] = None,
-         system_db: str = SYSTEM_DB) -> int:
+         system_db: str = SYSTEM_DB,
+         runner: Callable = run_command) -> int:
     args = build_parser().parse_args(argv)
     # Never crash on output: an ASCII-only terminal gets "\u2192" for "→".
     if hasattr(sys.stdout, "reconfigure"):
@@ -76,7 +78,8 @@ def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
     names = [args.only] if args.only else list(CHECKS)
     sections: List[Section] = []
     for name in names:
-        sections.extend(CHECKS[name](home, signer, app_dirs, args.allowed_only, system_db))
+        sections.extend(CHECKS[name](home, signer, app_dirs, args.allowed_only, system_db,
+                                     runner))
 
     print(to_json(sections) if args.json else format_text(sections, brief=args.brief))
     return 0

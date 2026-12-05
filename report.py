@@ -40,6 +40,10 @@ def _format_grant(g: Grant) -> List[str]:
     if g.signature:
         signed = g.signature + (" (" + g.signer + ")" if g.signer else "")
         lines.append("    signature: " + _clean(signed))
+    if g.requirement:
+        lines.append("    requirement: " + _clean(g.requirement))
+    if g.requirement_check:
+        lines.append("    check:     " + _clean(g.requirement_check))
     if g.error:
         lines.append("    error: " + _clean(g.error))
     lines.extend("    ! " + _clean(flag) for flag in g.flags)
