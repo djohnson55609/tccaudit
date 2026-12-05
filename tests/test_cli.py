@@ -45,10 +45,16 @@ class MainTests(unittest.TestCase):
             {"service": "kTCCServiceMicrophone", "client": "com.example.denied",
              "auth_value": 0}])
 
-    def run_main(self, *argv):
+        # Never the real /Library database: a fake one in the temp home.
+        self.system_db = os.path.join(self.home, "system-TCC.db")
+        make_db(self.system_db, [
+            {"service": "kTCCServiceSystemPolicyAllFiles", "client": "com.apple.Terminal"}])
+
+    def run_main(self, *argv, system_db=None):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = tccaudit.main(list(argv), home=self.home, signer=signer, app_dirs=[])
+            code = tccaudit.main(list(argv), home=self.home, signer=signer, app_dirs=[],
+                                 system_db=system_db or self.system_db)
         return code, out.getvalue()
 
     def test_default_report(self):
@@ -57,7 +63,22 @@ class MainTests(unittest.TestCase):
         self.assertIn("com.example.allowed", out)
         self.assertIn("com.example.denied", out)
         self.assertIn("Windows", out)
-        self.assertIn("2 grants (1 allowed), 0 flagged.", out)
+        self.assertIn("3 grants (2 allowed), 1 flagged.", out)
+
+    def test_user_section_first_then_system(self):
+        out = self.run_main()[1]
+        self.assertLess(out.index("user database"), out.index("system database"))
+
+    def test_terminal_fda_flagged(self):
+        out = self.run_main("--only", "system")[1]
+        self.assertIn("com.apple.Terminal", out)
+        self.assertIn("! a terminal holds this", out)
+        self.assertNotIn("com.example.allowed", out)
+
+    def test_system_skipped_user_still_shown(self):
+        out = self.run_main(system_db=os.path.join(self.home, "nope.db"))[1]
+        self.assertIn("com.example.allowed", out)
+        self.assertIn("skipped: not found", out)
 
     def test_brief(self):
         self.assertNotIn("Windows", self.run_main("--brief")[1])
@@ -85,7 +106,8 @@ class MainTests(unittest.TestCase):
         self.addCleanup(empty.cleanup)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = tccaudit.main([], home=empty.name, signer=signer, app_dirs=[])
+            code = tccaudit.main([], home=empty.name, signer=signer, app_dirs=[],
+                                 system_db=self.system_db)
         self.assertEqual(code, 0)
         self.assertIn("skipped: not found", out.getvalue())
 
