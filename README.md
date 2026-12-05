@@ -13,13 +13,13 @@ Terminal, then added to the tool. It's the companion to `pershunt`: pershunt
 shows what starts automatically, tccaudit shows what those programs are
 allowed to do.
 
-**Status:** Lesson 2 done.
+**Status:** Lesson 3 in progress.
 
 | Lesson | Topic | Status |
 |--------|-------|--------|
 | 1 | The user TCC database; Full Disk Access | done |
 | 2 | The system database; what each service protects | done |
-| 3 | Code requirements: grants tied to signatures | |
+| 3 | Code requirements: grants tied to signatures | in progress |
 | 4 | Automation (Apple Events) | |
 | 5 | Inheritance and the attacker's view | |
 | 6 | Snapshots and diff | |
@@ -89,9 +89,13 @@ Sample output (placeholder data):
   System Settings`). Only numbers confirmed by observation are translated;
   others print as `value N` / `reason N`.
 - **Signature** of the client: `apple`, `developer` (with signer), `adhoc`,
-  `unsigned`, `missing`, `unknown`, or `not found` (no app found for the
-  bundle ID: usually an Apple daemon; Lesson 3 tells these apart from deleted
-  apps).
+  `unsigned`, `missing`, `unknown`, `apple (system component)` (no app on
+  disk, but the grant's requirement says Apple: a built-in daemon or
+  service), or `not found`.
+- **Requirement and check** (Lesson 3): the grant's stored code requirement
+  as text, and whether the app on disk satisfies it: `matches`, `does not
+  match`, `no requirement stored`, `app not found`, or `unknown`. Before
+  calling an app missing, the tool also asks Spotlight (`mdfind`) for it.
 - **Flags** (allowed grants only; a denial is good news): ad-hoc signed or
   unsigned client, client in a temporary/shared folder (including the
   per-user `$TMPDIR` under `/var/folders`; case-insensitive), client in a
@@ -104,7 +108,11 @@ Sample output (placeholder data):
   `org.python.python`), and **remote login (SSH) sessions inherit
   this grant** (`/usr/libexec/sshd-keygen-wrapper`, which macOS adds to Full
   Disk Access when Remote Login's "Allow full disk access for remote users"
-  is on). Whatever these start inherits the grant.
+  is on). Whatever these start inherits the grant. And (Lesson 3): **the app
+  on disk doesn't satisfy this grant's code requirement** (replaced,
+  re-signed, or a different app using the same bundle ID), and **no app with
+  this bundle ID was found** (an orphaned grant; only when a non-Apple
+  requirement is stored, or a path client's file is gone).
 
 "Read-only" means the database contents: it is opened with SQLite's
 `mode=ro` and never copied. If macOS keeps the live database in WAL mode,
@@ -126,7 +134,17 @@ other still prints. Neither needs `sudo`.
 ```bash
 lab/plant_screen_recording.sh    # Lesson 2: ask for Screen Recording for Terminal
 lab/cleanup_screen_recording.sh  # Lesson 2: reset it and remove the lab files
+
+lab/build_peek.sh                # Lesson 3: build ad-hoc signed Peek, launch it
+lab/build_peek.sh resign         # Lesson 3: rebuild + re-sign, so the grant no longer matches
+lab/cleanup_peek.sh              # Lesson 3: reset Peek's grant, remove Peek and its files
 ```
+
+`tccutil reset` finds apps through Launch Services, so it can't reset a
+deleted app's grant by bundle ID (`OSStatus error -10814`). `cleanup_peek.sh`
+handles that by building a do-nothing stub with Peek's bundle ID, registering
+it with `lsregister`, resetting, and removing the stub. Real-life lesson:
+reset an app's grants before deleting it.
 
 Safety rules:
 
@@ -143,7 +161,12 @@ Safety rules:
 - It refuses if `~/tccaudit-lab` already exists or is a symlink, so it can't
   overwrite your files. Cleanup deletes only the files the lab made, by name,
   refuses a symlinked folder, and removes the folder only if it's then empty.
-- Both refuse to run as root.
+- Peek (`com.tccaudit.lab.peek`, `~/Applications/TCCAuditPeek.app`) only
+  counts the items in `~/Documents` and logs allowed/denied. `build_peek.sh`
+  refuses if the app, `~/tccaudit-lab` or a Peek grant already exists.
+  `cleanup_peek.sh` acts only on an app whose bundle ID is Peek's, resets only
+  Peek's Documents grant, and deletes files by name (no `rm -r`).
+- All lab scripts refuse to run as root.
 
 ## Tests
 
