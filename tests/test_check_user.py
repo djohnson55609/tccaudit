@@ -1,0 +1,159 @@
+import os
+import tempfile
+import unittest
+
+import check_user
+from tests.helpers import make_db
+
+APP = "/Applications/Example.app"
+
+
+class FakeSigner:
+    """Returns a fixed (category, signer) per path and records calls."""
+
+    def __init__(self, by_path=None):
+        self.by_path = by_path or {}
+        self.calls = []
+
+    def __call__(self, path):
+        self.calls.append(path)
+        return self.by_path.get(path, ("developer", "Developer ID Application: Example (AB12)"))
+
+
+def row(**kw):
+    base = {"service": "kTCCServiceCamera", "client": "com.example.app",
+            "client_type": 0, "auth_value": 2, "auth_reason": 2,
+            "indirect_object_identifier": "UNUSED", "last_modified": None}
+    base.update(kw)
+    return base
+
+
+class RowsToGrantsTests(unittest.TestCase):
+    def grants(self, rows, signer=None, index=None):
+        return check_user.rows_to_grants(rows, "user", signer or FakeSigner(),
+                                         {"com.example.app": APP} if index is None else index)
+
+    def test_basic_fields(self):
+        g = self.grants([row()])[0]
+        self.assertEqual(g.database, "user")
+        self.assertEqual(g.service_label, "Camera")
+        self.assertEqual(g.risk, "medium")
+        self.assertEqual(g.client_type, "bundle id")
+        self.assertEqual(g.allowed, "allowed")
+        self.assertEqual(g.reason, "answered the prompt")
+        self.assertEqual(g.client_path, APP)
+        self.assertEqual(g.signature, "developer")
+        self.assertIn("Example", g.signer)
+        self.assertEqual(g.target, "")
+        self.assertEqual(g.flags, [])
+
+    def test_date_formatted(self):
+        g = self.grants([row(last_modified=1700000000)])[0]
+        self.assertRegex(g.last_modified, r"^2023-11-1[45] \d\d:\d\d$")
+
+    def test_bad_date_kept_as_text(self):
+        g = self.grants([row(last_modified=10 ** 30)])[0]
+        self.assertEqual(g.last_modified, str(10 ** 30))
+
+    def test_target_shown_when_used(self):
+        g = self.grants([row(service="kTCCServiceAppleEvents",
+                             indirect_object_identifier="com.apple.finder")])[0]
+        self.assertEqual(g.target, "com.apple.finder")
+
+    def test_unresolved_bundle_not_found_not_flagged(self):
+        signer = FakeSigner()
+        g = self.grants([row(client="com.example.gone")], signer=signer)[0]
+        self.assertEqual(g.signature, "not found")
+        self.assertEqual(g.flags, [])
+        self.assertEqual(signer.calls, [])
+
+    def test_signature_checked_once_per_path(self):
+        signer = FakeSigner()
+        self.grants([row(), row(service="kTCCServiceMicrophone")], signer=signer)
+        self.assertEqual(signer.calls, [APP])
+
+    def test_flag_adhoc(self):
+        g = self.grants([row()], signer=FakeSigner({APP: ("adhoc", "")}))[0]
+        self.assertEqual(g.flags, [check_user.FLAG_ADHOC])
+
+    def test_flag_unsigned(self):
+        g = self.grants([row()], signer=FakeSigner({APP: ("unsigned", "")}))[0]
+        self.assertEqual(g.flags, [check_user.FLAG_UNSIGNED])
+
+    def test_flag_temp_dir(self):
+        g = self.grants([row(client="/private/tmp/x/tool", client_type=1)])[0]
+        self.assertIn(check_user.FLAG_TEMP_DIR, g.flags)
+        self.assertEqual(g.client_type, "path")
+        self.assertEqual(g.client_path, "/private/tmp/x/tool")
+
+    def test_flag_shared_dir(self):
+        g = self.grants([row(client="/Users/Shared/tool", client_type=1)])[0]
+        self.assertIn(check_user.FLAG_TEMP_DIR, g.flags)
+
+    def test_flag_hidden_dir(self):
+        g = self.grants([row(client="/Users/alice/.cache/tool", client_type=1)])[0]
+        self.assertIn(check_user.FLAG_HIDDEN_DIR, g.flags)
+
+    def test_hidden_file_name_alone_not_flagged(self):
+        g = self.grants([row(client="/Users/alice/bin/.tool", client_type=1)])[0]
+        self.assertNotIn(check_user.FLAG_HIDDEN_DIR, g.flags)
+
+    def test_denied_grant_never_flagged(self):
+        g = self.grants([row(auth_value=0, client="/tmp/tool", client_type=1)],
+                        signer=FakeSigner({"/tmp/tool": ("unsigned", "")}))[0]
+        self.assertEqual(g.allowed, "denied")
+        self.assertEqual(g.flags, [])
+
+    def test_unconfirmed_numbers_shown_raw(self):
+        g = self.grants([row(auth_value=5, auth_reason=3)])[0]
+        self.assertEqual(g.allowed, "value 5")
+        self.assertEqual(g.reason, "reason 3")
+
+    def test_order_by_risk_then_label(self):
+        rows = [row(service="kTCCServiceLiverpool"),
+                row(service="kTCCServiceMicrophone"),
+                row(service="kTCCServiceFocusStatus"),
+                row(service="kTCCServiceAccessibility"),
+                row(service="kTCCServiceCamera")]
+        labels = [g.service for g in self.grants(rows)]
+        self.assertEqual(labels, ["kTCCServiceAccessibility", "kTCCServiceCamera",
+                                  "kTCCServiceMicrophone", "kTCCServiceFocusStatus",
+                                  "kTCCServiceLiverpool"])
+
+
+class UserSectionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = tmp.name
+        self.db_dir = os.path.join(self.home, "Library", "Application Support", "com.apple.TCC")
+        os.makedirs(self.db_dir)
+
+    def section(self, **kw):
+        return check_user.user_section(self.home, signer=FakeSigner(), app_dirs=[], **kw)
+
+    def test_reads_home_database(self):
+        make_db(os.path.join(self.db_dir, "TCC.db"),
+                [{"service": "kTCCServiceCamera", "client": "com.example.app"}])
+        s = self.section()
+        self.assertEqual(s.key, "user")
+        self.assertIn("user database", s.title)
+        self.assertIn("Windows", s.explanation)
+        self.assertEqual(s.skipped, "")
+        self.assertEqual([g.client for g in s.grants], ["com.example.app"])
+
+    def test_missing_database_skipped(self):
+        s = self.section()
+        self.assertEqual(s.grants, [])
+        self.assertIn("not found", s.skipped)
+
+    def test_allowed_only(self):
+        make_db(os.path.join(self.db_dir, "TCC.db"), [
+            {"service": "kTCCServiceCamera", "client": "a", "auth_value": 2},
+            {"service": "kTCCServiceCamera", "client": "b", "auth_value": 0}])
+        self.assertEqual([g.client for g in self.section(allowed_only=True).grants], ["a"])
+        self.assertEqual(len(self.section().grants), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

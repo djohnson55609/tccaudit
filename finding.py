@@ -11,6 +11,7 @@ class Grant:
     database: str            # "user" or "system"
     service: str             # raw name, e.g. "kTCCServiceCamera"
     service_label: str = ""  # plain words, e.g. "Camera"
+    risk: str = ""           # "high", "medium", "low" or "internal"
     client: str = ""         # bundle ID or path, as stored
     client_type: str = ""    # "bundle id", "path", or "type N"
     target: str = ""         # the controlled app, for Automation (Lesson 4)
