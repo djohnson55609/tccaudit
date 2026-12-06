@@ -30,7 +30,8 @@ macOS protects the TCC databases with TCC itself: reading them needs **Full
 Disk Access** for the app you run `tccaudit` from (Terminal), and `sudo`
 doesn't help. Grant it in System Settings → Privacy & Security → Full Disk
 Access. Be aware of the trade-off: every program started from that terminal
-inherits Full Disk Access. That grant is stored in the system database, which
+inherits Full Disk Access. The author's choice (Lesson 6): keep it off, and
+switch it on only while auditing. That grant is stored in the system database, which
 `tccaudit` reads from Lesson 2 on, and is flagged there like any other.
 
 ## Usage
@@ -69,7 +70,7 @@ Changed:
   reason, when it changed, where the app is, its signature, requirement
   check, hardened runtime, entitlements, Electron fuses, flags.
 - It catches what a raw database diff can't. Replacing or re-signing an app
-  changes nothing in its row until TCC checks the app again, but tccaudit
+  changes nothing in its row until TCC checks the app again (verified in the Lesson 6 lab), but tccaudit
   checks the app against the stored requirement on every run, so the diff
   shows it.
 - A database that was skipped (no Full Disk Access) or not read (`--only`)
