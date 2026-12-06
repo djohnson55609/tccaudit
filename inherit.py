@@ -2,8 +2,9 @@
 
 TCC checks the *responsible* process. Anything a terminal starts is the
 terminal's responsibility, so it runs with all of the terminal's grants. This
-turns the grants already read into one line per such client. It does no new
-lookups.
+turns the grants already read into one line per such client. It runs no
+tools; for a path client it may read the Info.plist of the app it's in,
+the same way the flags do.
 """
 
 import os

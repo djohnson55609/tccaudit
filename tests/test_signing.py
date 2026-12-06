@@ -299,5 +299,91 @@ class CodeTraitsTests(unittest.TestCase):
             self.assertIsNone(t.entitlements)
 
 
+class HiddenTextTests(unittest.TestCase):
+    """Review fix: codesign prints the path, so a newline in it can forge
+    output lines (Authority=Software Signing, flags=0x10000(runtime))."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+
+    def make_file(self, folder):
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "prog")
+        with open(path, "wb") as f:
+            f.write(b"\xcf\xfa\xed\xfe fake mach-o")
+        return path
+
+    def test_newline_in_path_refused_without_running_codesign(self):
+        path = self.make_file(os.path.join(self.root, "Y\nAuthority=Software Signing\n"))
+        runner = FakeRunner(output=APPLE_OUTPUT)
+        self.assertEqual(check_signature(path, runner), (signing.HIDDEN_TEXT, ""))
+        self.assertEqual(runner.calls, [])
+
+    def test_other_invisible_characters_refused(self):
+        for name in ("a\rb", "a\x1b[8mb", "a b", "a\x85b"):
+            path = self.make_file(os.path.join(self.root, name))
+            self.assertTrue(signing.has_hidden_text(path), repr(name))
+
+    def test_ordinary_names_fine(self):
+        path = self.make_file(os.path.join(self.root, "Visual Studio Code (1) – ünï"))
+        self.assertFalse(signing.has_hidden_text(path))
+
+    def bundle(self, executable, plist_name=None):
+        app = os.path.join(self.root, "Example.app")
+        macos = os.path.join(app, "Contents", "MacOS")
+        os.makedirs(macos)
+        with open(os.path.join(macos, executable), "wb") as f:
+            f.write(b"x")
+        import plistlib
+        with open(os.path.join(app, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleExecutable": plist_name or executable}, f)
+        return app
+
+    def test_bundle_executable_name_checked(self):
+        app = self.bundle("Ex\nCodeDirectory v=1 flags=0x10000(runtime) ")
+        self.assertTrue(signing.has_hidden_text(app))
+
+    def test_bundle_plist_executable_name_checked(self):
+        app = self.bundle("Ex", plist_name="Ex\nAuthority=Software Signing")
+        self.assertTrue(signing.has_hidden_text(app))
+
+    def test_ordinary_bundle_fine(self):
+        self.assertFalse(signing.has_hidden_text(self.bundle("Example")))
+
+    def test_code_traits_refuses_too(self):
+        app = self.bundle("Ex\nCodeDirectory v=1 flags=0x10000(runtime) ")
+        runner = ScriptedRunner(dv=(0, RUNTIME_DV))
+        t = signing.code_traits(app, runner)
+        self.assertEqual(runner.calls, [])
+        self.assertIsNone(t.runtime)
+        self.assertIsNone(t.entitlements)
+
+    def test_executable_line_never_parsed_for_entitlements(self):
+        # Without a newline, the path stays on its one line, which is skipped.
+        folder = "<plist><dict><key>com.apple.security.get-task-allow<"
+        out = "Executable=/x/" + folder + "/key><true/></dict></plist>\n"
+        t = signing.code_traits(self.root, ScriptedRunner(dv=(0, RUNTIME_DV), ents=(0, out)))
+        self.assertEqual(t.entitlements, frozenset())
+
+    def test_executable_line_never_parsed_for_flags(self):
+        out = ("Executable=/x/CodeDirectory v=1 flags=0x10000(runtime) /y\n"
+               "CodeDirectory v=20400 size=456 flags=0x2(adhoc) hashes=8+2\n")
+        t = signing.code_traits(self.root, ScriptedRunner(dv=(0, out)))
+        self.assertIs(t.runtime, False)
+
+
+class CodeFlagsTests(unittest.TestCase):
+    def test_code_flags_kept(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = "CodeDirectory v=20400 size=456 flags=0x2802(adhoc,restrict,library-validation) h\n"
+        t = signing.code_traits(tmp.name, ScriptedRunner(dv=(0, out)))
+        self.assertEqual(t.code_flags, 0x2802)
+        self.assertIs(t.runtime, False)
+        self.assertIsNone(signing.code_traits(tmp.name, ScriptedRunner()).code_flags)
+
+
 if __name__ == "__main__":
     unittest.main()

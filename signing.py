@@ -18,6 +18,7 @@ UNSIGNED = "unsigned"        # no signature at all
 MISSING = "missing"          # the program file doesn't exist
 SCRIPT = "not-a-binary"      # a script (#!); scripts aren't code-signed
 UNKNOWN = "unknown"          # codesign failed or said something unexpected
+HIDDEN_TEXT = "name has control characters"  # see has_hidden_text
 
 # A runner takes argv (and optional stdin bytes) and returns
 # (exit code, stdout + stderr).
@@ -46,6 +47,46 @@ def _is_script(path: str) -> bool:
         return False  # can't read it; let codesign have a go
 
 
+def _hidden(text: str) -> bool:
+    return not text.isprintable()
+
+
+def has_hidden_text(path: str) -> bool:
+    """Does the path, or a bundle's program name, contain a newline or
+    other invisible character?
+
+    codesign starts its output with "Executable=<path>", so a newline there
+    lets whoever named the folder or program add their own lines, such as
+    "Authority=Software Signing" (Lesson 5 review). Nothing is parsed for
+    such a path. Reads only names and Info.plist.
+    """
+    if _hidden(path):
+        return True
+    if not path.rstrip("/").endswith(".app"):
+        return False
+    names = []
+    macos = os.path.join(path, "Contents", "MacOS")
+    try:
+        names.extend(os.listdir(macos))
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(path, "Contents", "Info.plist"), "rb") as f:
+            info = plistlib.load(f)
+        executable = info.get("CFBundleExecutable") if isinstance(info, dict) else None
+        if isinstance(executable, str):
+            names.append(executable)
+    except (OSError, plistlib.InvalidFileException, ExpatError, ValueError, TypeError):
+        pass
+    return any(_hidden(n) for n in names)
+
+
+def _without_executable_line(output: str) -> str:
+    # With has_hidden_text ruled out, the path is on this one line.
+    return "\n".join(line for line in output.split("\n")
+                     if not line.startswith("Executable="))
+
+
 def check_signature(path: Optional[str], runner: Runner = run_command) -> Tuple[str, str]:
     """Return (category, signer) for the program at `path`."""
     if path is None:
@@ -63,16 +104,19 @@ def check_signature(path: Optional[str], runner: Runner = run_command) -> Tuple[
         return MISSING, ""
     elif _is_script(path):
         return SCRIPT, ""
+    if has_hidden_text(path):
+        return HIDDEN_TEXT, ""
     try:
         _, output = runner(["codesign", "-dv", "--verbose=2", path])
     except (OSError, subprocess.TimeoutExpired):
         return UNKNOWN, ""
+    output = _without_executable_line(output)
 
     if "not signed at all" in output:
         return UNSIGNED, ""
     if "Signature=adhoc" in output:
         return ADHOC, ""
-    for line in output.splitlines():
+    for line in output.split("\n"):
         if line.startswith("Authority="):
             # The first Authority line is the signer; the rest is the
             # chain up to Apple's root certificate.
@@ -100,18 +144,18 @@ class CodeTraits:
 
     runtime: Optional[bool] = None                  # hardened runtime on?
     entitlements: Optional[FrozenSet[str]] = None   # keys whose value is true
+    code_flags: Optional[int] = None                # the whole flags=0x… value
 
 
-def _runtime(output: str) -> Optional[bool]:
+def _code_flags(output: str) -> Optional[int]:
     match = _CODE_FLAGS.search(output)
-    if not match:
-        return None
-    return bool(int(match.group(1), 16) & RUNTIME_FLAG)
+    return int(match.group(1), 16) if match else None
 
 
 def _entitlements(code: int, output: str) -> Optional[FrozenSet[str]]:
     if code != 0:
         return None
+    output = _without_executable_line(output)
     start = output.find("<?xml")
     if start < 0:
         start = output.find("<plist")
@@ -139,9 +183,13 @@ def code_traits(path: Optional[str], runner: Runner = run_command) -> CodeTraits
     """
     if path is None or not os.path.isabs(path) or not os.path.exists(path):
         return CodeTraits()
+    if has_hidden_text(path):
+        return CodeTraits()
     try:
         _, dv = runner(["codesign", "-dv", "--verbose=4", path])
         code, ents = runner(["codesign", "-d", "--entitlements", "-", "--xml", path])
     except (OSError, subprocess.TimeoutExpired):
         return CodeTraits()
-    return CodeTraits(runtime=_runtime(dv), entitlements=_entitlements(code, ents))
+    flags = _code_flags(_without_executable_line(dv))
+    return CodeTraits(runtime=None if flags is None else bool(flags & RUNTIME_FLAG),
+                      entitlements=_entitlements(code, ents), code_flags=flags)

@@ -10,7 +10,7 @@ import csreq
 import electron
 import services
 from finding import Grant, Section
-from signing import (ADHOC, DEVELOPER, MISSING, UNSIGNED, CodeTraits,
+from signing import (ADHOC, DEVELOPER, HIDDEN_TEXT, MISSING, UNSIGNED, CodeTraits,
                      check_signature, code_traits, run_command)
 from tccdb import USER_DB, TCCDBError, read_access, redirect_notes
 
@@ -50,20 +50,33 @@ FLAG_AUTOMATES_SHORTCUTS = ("controls Shortcuts: can run any of your shortcuts, 
 
 # Lesson 5: an app that lets other code in passes its grants to that code.
 # Hints about preconditions, not proof that anyone used them.
-FLAG_NO_RUNTIME = ("no hardened runtime: another program can inject code into it "
-                   "(DYLD_INSERT_LIBRARIES) and use this grant")
-FLAG_DYLD_ENV = ("allows DYLD_ environment variables (entitlement): code can be "
-                 "injected at launch and use this grant")
+# Started from a terminal, the terminal is responsible (Lesson 5 lab), so
+# launch-time tricks reach the app's own grant only when it's started on its
+# own: by launchd (a LaunchAgent) or by open.
+FLAG_NO_RUNTIME = ("no hardened runtime: code injected with DYLD_INSERT_LIBRARIES "
+                   "when it's started by launchd or open gets this grant")
+FLAG_DYLD_ENV = ("allows DYLD_ environment variables (entitlement): code injected "
+                 "when it's started by launchd or open gets this grant")
 FLAG_NO_LIB_VALIDATION = ("loads libraries and plugins signed by anyone "
                           "(disable-library-validation): a planted plugin gets this grant")
 FLAG_DEBUGGABLE = ("can be debugged (get-task-allow): another process can attach "
                    "and act with this grant")
 FLAG_ELECTRON_NODE = ("Electron app that can run as a Node.js interpreter (RunAsNode "
-                      "fuse on): a script started through it gets this grant")
-FLAG_ELECTRON_INSPECT = ("Electron app that accepts --inspect (NodeCliInspect fuse "
-                         "on): a debugger connecting to it can run code with this grant")
+                      "fuse on): a script it runs when started by launchd or open "
+                      "gets this grant")
+FLAG_ELECTRON_INSPECT = ("Electron app that accepts --inspect (NodeCliInspect fuse on): "
+                         "started that way by launchd or open, a debugger connecting "
+                         "to it can run code with this grant")
 FLAG_ELECTRON_UNKNOWN = ("Electron app whose fuses couldn't be read: check that "
                          "RunAsNode and NodeCliInspect are off")
+
+FLAG_HIDDEN_TEXT = ("the app's path or program name contains a newline or other "
+                    "invisible character: a way to fool tools that read codesign's "
+                    "output (not checked further)")
+# dyld ignores DYLD_ variables for restricted code, and library validation
+# refuses an injected library from another developer.
+CS_RESTRICT = 0x800
+CS_REQUIRE_LV = 0x2000
 
 RISKY_ENTITLEMENTS = {
     "com.apple.security.cs.allow-dyld-environment-variables": FLAG_DYLD_ENV,
@@ -192,7 +205,8 @@ def borrow_flags(traits: CodeTraits, is_electron: bool,
                  fuses: Optional[electron.Fuses]) -> List[str]:
     """Lesson 5: ways other code could run with this client's grants."""
     flags = []
-    if traits.runtime is False:
+    blocked = traits.code_flags is not None and traits.code_flags & (CS_RESTRICT | CS_REQUIRE_LV)
+    if traits.runtime is False and not blocked:
         flags.append(FLAG_NO_RUNTIME)
     for ent, flag in RISKY_ENTITLEMENTS.items():
         if traits.entitlements and ent in traits.entitlements:
@@ -368,6 +382,8 @@ def rows_to_grants(rows: List[dict], database: str, signer: Callable,
 
         # A denial is good news: never flag it.
         if services.is_allowed(row["auth_value"]):
+            if g.signature == HIDDEN_TEXT:
+                g.flags.append(FLAG_HIDDEN_TEXT)
             if g.signature == ADHOC:
                 g.flags.append(FLAG_ADHOC)
             elif g.signature == UNSIGNED:

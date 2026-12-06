@@ -943,5 +943,43 @@ class RedirectNoteTests(unittest.TestCase):
         self.assertEqual(s.notes, [])
 
 
+class ReviewFixTests(unittest.TestCase):
+    """Lesson 5 review fixes."""
+
+    def grants(self, rows, traits=None, signer=None):
+        return check_user.rows_to_grants(
+            rows, "user", signer or FakeSigner(), {"com.example.app": APP},
+            traits=traits or FakeTraits(), electron_info=FakeElectron())
+
+    def test_hidden_text_flagged_any_risk(self):
+        signer = FakeSigner({APP: ("name has control characters", "")})
+        for service in (FDA, "kTCCServiceCamera"):
+            g = self.grants([row(service=service)], signer=signer)[0]
+            self.assertEqual(g.flags, [check_user.FLAG_HIDDEN_TEXT], service)
+
+    def test_hidden_text_denied_not_flagged(self):
+        signer = FakeSigner({APP: ("name has control characters", "")})
+        self.assertEqual(self.grants([row(service=FDA, auth_value=0)], signer=signer)[0].flags, [])
+
+    def test_restrict_or_library_validation_blocks_dyld(self):
+        for flags in (0x800, 0x2000):
+            t = FakeTraits(default=CodeTraits(runtime=False, entitlements=frozenset(),
+                                              code_flags=flags))
+            g = self.grants([row(service=FDA)], traits=t)[0]
+            self.assertNotIn(check_user.FLAG_NO_RUNTIME, g.flags, hex(flags))
+
+    def test_no_runtime_without_those_flags_still_flagged(self):
+        t = FakeTraits(default=CodeTraits(runtime=False, entitlements=frozenset(),
+                                          code_flags=0x2))
+        self.assertIn(check_user.FLAG_NO_RUNTIME, self.grants([row(service=FDA)], traits=t)[0].flags)
+
+    def test_borrow_flags_name_the_condition(self):
+        # From the lab: started from a terminal, the terminal is responsible,
+        # so these only reach the app's grant when it's started on its own.
+        for flag in (check_user.FLAG_NO_RUNTIME, check_user.FLAG_DYLD_ENV,
+                     check_user.FLAG_ELECTRON_NODE, check_user.FLAG_ELECTRON_INSPECT):
+            self.assertIn("launchd or open", flag)
+
+
 if __name__ == "__main__":
     unittest.main()

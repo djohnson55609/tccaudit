@@ -247,14 +247,22 @@ forms of **borrowing**: getting code to run as, or on behalf of, a process
 that already holds the grant. Each class below comes with the precondition a
 defender can look for. This lesson stops there: no bypass is reproduced.
 
+**Your lab sets a condition on all of them.** Run 1 vs run 4 showed that a
+program started from Terminal runs under Terminal's responsibility. So
+`DYLD_INSERT_LIBRARIES` or `ELECTRON_RUN_AS_NODE` typed into your shell only
+gets *Terminal's* grants, which the shell already had. To get the *app's*
+grant, the attacker has to have the app started on its own, like runs 3 and
+4: by a LaunchAgent (launchd) or by `open`. That's another reason pershunt
+and tccaudit belong together.
+
 | Class | How it works | Precondition to look for | `tccaudit` |
 |---|---|---|---|
 | **Borrow a terminal or interpreter** | Run code in something that already has the grant | A terminal, `python3`, `osascript`, `node`, etc. holding FDA / Accessibility / Automation | flagged since Lesson 2 |
 | **Borrow through Automation** | Tell a granted app to do it (Lesson 4) | Automation of Terminal, Finder, System Events, Shortcuts | flagged since Lesson 4 |
-| **Code injection at launch** | `DYLD_INSERT_LIBRARIES` loads the attacker's library into the granted app | No hardened runtime (non-Apple code), or entitlement `com.apple.security.cs.allow-dyld-environment-variables` | Lesson 5 |
+| **Code injection at launch** | `DYLD_INSERT_LIBRARIES` loads the attacker's library into the granted app when it starts | No hardened runtime (non-Apple code, and not marked "restrict" or "library-validation", which also make dyld refuse), or entitlement `com.apple.security.cs.allow-dyld-environment-variables` | Lesson 5 |
 | **Plugin loading** | Drop a plugin or library where the granted app loads it from | Entitlement `com.apple.security.cs.disable-library-validation` (loads code signed by anyone) | Lesson 5 |
 | **Debugger attach** | Attach to the running app and make it run code | Entitlement `com.apple.security.get-task-allow` (meant for development builds) | Lesson 5 |
-| **Electron as an interpreter** | `ELECTRON_RUN_AS_NODE=1` or `--inspect` turns an Electron app into a Node shell carrying the app's grants | Electron app whose "RunAsNode" fuse is still on | Lesson 5 |
+| **Electron as an interpreter** | `ELECTRON_RUN_AS_NODE=1` turns an Electron app into a Node shell carrying the app's grants; `--inspect` lets a debugger run code in it | Electron app whose RunAsNode fuse (for the first) or NodeCliInspect fuse (for the second) is still on | Lesson 5 |
 | **Redirected database** | Old, fixed bugs made `tccd` use a database the attacker controlled: CVE-2020-9934 changed `HOME` for `tccd`; others mounted over or redirected `~/Library` | The TCC folder or `~/Library` is a mount point or symlink | Lesson 5 |
 
 Some notes:
@@ -270,14 +278,24 @@ Some notes:
   common.
 - **Electron apps are worth a look.** Many desktop apps are
   Electron apps (VS Code is one). An Electron app that
-  holds Camera, Microphone or Automation and still has its RunAsNode fuse on
-  is an interpreter with those grants. `tccaudit` will read the fuse from the
-  app's files without running it.
+  still has its RunAsNode fuse on is an interpreter carrying all of its
+  grants. `tccaudit` reads the fuses from the app's files without running
+  it, but only for apps holding a **high-risk** grant (Full Disk Access,
+  Accessibility, Screen Recording, Automation of a terminal, Finder or
+  System Events, …). An Electron app holding only Camera or Microphone isn't
+  checked. Check it by hand the way you did in 3.9.
 - **The hint, not the verdict.** A missing hardened runtime on an app with a
   Camera grant matters less than one with Full Disk Access, and an app with
   `disable-library-validation` may have good reasons (plugins). `tccaudit`
   only checks these on allowed, high-risk grants, and only says what the
   precondition makes possible.
+- **Even reading `codesign` is attacker territory.** `codesign` prints the
+  program's path first, and a folder name can contain a newline. The Lesson 5
+  review showed that a folder named `X⏎Authority=Software Signing` made a
+  Developer ID app read as Apple's, which skipped every check in this
+  lesson. `tccaudit` now refuses to interpret paths with invisible
+  characters and flags them instead. Any tool that parses another tool's
+  text output has this problem.
 
 ## 5. Check yourself
 

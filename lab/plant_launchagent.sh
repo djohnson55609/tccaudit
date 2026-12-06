@@ -32,6 +32,15 @@ if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
     exit 1
 fi
 
+# The plist below is written with the paths pasted in: refuse characters
+# that would need escaping in XML.
+case "$LAB" in
+    *'&'*|*'<'*|*'>'*)
+        echo "your home folder's path contains & < or >; this lab can't write a" >&2
+        echo "valid plist for it" >&2
+        exit 1 ;;
+esac
+
 [ -d "$HOME/Library/LaunchAgents" ] || mkdir "$HOME/Library/LaunchAgents"
 
 cat > "$PLIST" <<PLIST
@@ -55,7 +64,11 @@ cat > "$PLIST" <<PLIST
 </dict>
 </plist>
 PLIST
-plutil -lint "$PLIST"
+if ! plutil -lint "$PLIST"; then
+    rm -f "$PLIST"
+    echo "the plist didn't pass plutil -lint; removed it, nothing loaded" >&2
+    exit 1
+fi
 
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "Loaded $LABEL; it runs once now. Give it a second, then:"

@@ -13,7 +13,7 @@ Terminal, then added to the tool. It's the companion to `pershunt`: pershunt
 shows what starts automatically, tccaudit shows what those programs are
 allowed to do.
 
-**Status:** Lessons 1–4 done; Lesson 5 in progress (real run verified, review pending).
+**Status:** Lessons 1–5 done; Lesson 6 next.
 
 | Lesson | Topic | Status |
 |--------|-------|--------|
@@ -21,7 +21,7 @@ allowed to do.
 | 2 | The system database; what each service protects | done |
 | 3 | Code requirements: grants tied to signatures | done |
 | 4 | Automation (Apple Events) | done |
-| 5 | Inheritance and the attacker's view | code done |
+| 5 | Inheritance and the attacker's view | done |
 | 6 | Snapshots and diff | |
 
 ## Requirement: Full Disk Access
@@ -97,7 +97,7 @@ Sample output (placeholder data):
   System Settings`). Only numbers confirmed by observation are translated;
   others print as `value N` / `reason N`.
 - **Signature** of the client: `apple`, `developer` (with signer), `adhoc`,
-  `unsigned`, `missing`, `unknown`, `apple (system component)` (no app on
+  `unsigned`, `missing`, `unknown`, `name has control characters`, `apple (system component)` (no app on
   disk, but the grant's requirement says Apple: a built-in daemon or
   service), or `not found`.
 - **Requirement and check** (Lesson 3): the grant's stored code requirement
@@ -136,7 +136,8 @@ Sample output (placeholder data):
   Apple didn't sign: ways other code could get in and use the grant, read
   from the app's signature and files without running it. **No hardened
   runtime** (`DYLD_INSERT_LIBRARIES` injection; never flagged on Apple's own
-  code, which the system protects anyway), **allows DYLD_ environment
+  code, which the system protects anyway, nor on code marked `restrict` or
+  `library-validation`, which dyld also protects), **allows DYLD_ environment
   variables**, **loads plugins signed by anyone**
   (`disable-library-validation`), **can be debugged** (`get-task-allow`),
   and for Electron apps **can run as a Node.js interpreter** (RunAsNode fuse
@@ -144,7 +145,17 @@ Sample output (placeholder data):
   whose fuses can't be read gets a softer "check that RunAsNode and
   NodeCliInspect are off". The NodeOptions fuse is shown but not flagged:
   packaged Electron apps accept only two harmless `NODE_OPTIONS`.
-  "Couldn't tell" never raises a flag.
+  "Couldn't tell" never raises a flag. The launch-time ones (DYLD, RunAsNode,
+  --inspect) say "when it's started by launchd or open": started from a
+  terminal, the terminal is responsible and its grants apply instead (the
+  Lesson 5 lab shows this). Limitation: `codesign` describes only this Mac's
+  own architecture slice of a universal app; another slice run under
+  Rosetta could differ.
+- **A path with invisible characters** (Lesson 5 review): `codesign` starts
+  its output with the program's path, so a newline in a folder or program
+  name could forge lines such as `Authority=Software Signing`. Such a client
+  gets the signature `name has control characters`, isn't interpreted
+  further, and is flagged on any allowed grant.
 - **Runtime, entitlements, Electron** (Lesson 5, same grants): `runtime:
   hardened` / `not hardened`, the entitlements that matter (`allow-jit`
   shown for context), and the three fuses as `on` / `off` / `unknown`.
