@@ -20,7 +20,7 @@ from clients import SYSTEM_EXTENSIONS  # noqa: E402
 from check_user import user_section  # noqa: E402
 from finding import Section  # noqa: E402
 from inherit import summary  # noqa: E402
-from report import format_text, to_json  # noqa: E402
+from report import _clean, format_text, to_json  # noqa: E402
 import snapshot  # noqa: E402
 from signing import check_signature, run_command  # noqa: E402
 from tccdb import SYSTEM_DB  # noqa: E402
@@ -73,6 +73,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    for flag, value in (("--save-snapshot", args.save_snapshot), ("--diff", args.diff)):
+        if value == "":
+            parser.error("{} needs a file name".format(flag))
     snap = args.save_snapshot or args.diff
     if snap and args.allowed_only:
         # A snapshot without denied grants would make them look removed.
@@ -110,6 +113,11 @@ def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
             return 2
         print("Saved {} grant{} to {}. It lists which apps hold which grants: "
               "keep it private.".format(n, "" if n == 1 else "s", args.save_snapshot))
+        for s in sections:
+            if s.skipped:
+                print("warning: the {} database was skipped ({}), so a later --diff "
+                      "can't be compared for it.".format(s.key, _clean(s.skipped)),
+                      file=sys.stderr)
         return 0
     if args.diff:
         try:
@@ -122,7 +130,7 @@ def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
             print(snapshot.diff_to_json(diff, args.diff, old["taken"]))
         else:
             print(snapshot.format_diff(diff, args.diff, old["taken"]), end="")
-        return 0
+        return 0 if diff.compared else 3  # 3: nothing was compared
 
     if args.json:
         print(to_json(sections))

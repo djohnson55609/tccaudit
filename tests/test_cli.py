@@ -151,20 +151,16 @@ class InheritedSummaryCliTests(unittest.TestCase):
         self.assertNotIn("borrowed grants", self.run_main("--brief")[1])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SnapshotCliTests(unittest.TestCase):
     """--save-snapshot and --diff, on the same fake databases."""
 
     setUp = MainTests.setUp
 
-    def run_both(self, *argv):
+    def run_both(self, *argv, system_db=None):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = tccaudit.main(list(argv), home=self.home, signer=signer, app_dirs=[],
-                                 system_db=self.system_db)
+                                 system_db=system_db or self.system_db)
         return code, out.getvalue(), err.getvalue()
 
     def snap(self):
@@ -240,3 +236,39 @@ class SnapshotCliTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as e:
                     self.run_both(*argv)
                 self.assertEqual(e.exception.code, 2)
+
+    def test_save_warns_about_skipped_database(self):
+        code, out, err = self.run_both("--save-snapshot", self.snap(),
+                                       system_db=os.path.join(self.home, "nope.db"))
+        self.assertEqual(code, 0)
+        self.assertIn("Saved", out)
+        self.assertIn("warning: the system database was skipped", err)
+        self.assertIn("can't be compared", err)
+
+    def test_save_no_warning_when_all_read(self):
+        _, _, err = self.run_both("--save-snapshot", self.snap())
+        self.assertEqual(err, "")
+
+    def test_diff_nothing_compared_exit_3(self):
+        nope = os.path.join(self.home, "nope.db")
+        self.run_both("--save-snapshot", self.snap(), system_db=nope)
+        code, out, _ = self.run_both("--diff", self.snap(), "--only", "system",
+                                     system_db=nope)
+        self.assertEqual(code, 3)
+        self.assertIn("Nothing compared", out)
+        self.assertNotIn("No changes.", out)
+        code, out, _ = self.run_both("--diff", self.snap(), "--only", "system",
+                                     "--json", system_db=nope)
+        self.assertEqual(code, 3)
+        self.assertEqual(json.loads(out)["compared"], [])
+
+    def test_empty_file_name_refused(self):
+        for argv in (("--diff", ""), ("--save-snapshot", "")):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as e:
+                    self.run_both(*argv)
+                self.assertEqual(e.exception.code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

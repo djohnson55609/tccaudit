@@ -204,6 +204,18 @@ class LoadTests(TempDir):
         self.assertIsNone(loaded["runtime"])
 
 
+class LoadSpeedTests(TempDir):
+    def test_many_sections_load_fast(self):
+        # A tampered file with many sections must not take quadratic time.
+        import time
+        secs = [{"key": "k{}".format(i), "grants": []} for i in range(20000)]
+        path = self.write_json({"format": snapshot.FORMAT, "version": snapshot.VERSION,
+                                "taken": "t", "sections": secs})
+        start = time.monotonic()
+        load_snapshot(path)
+        self.assertLess(time.monotonic() - start, 1.0)
+
+
 class DiffTests(unittest.TestCase):
     def test_no_changes(self):
         d = diff_snapshots(data(section([grant()])), data(section([grant()])))
@@ -276,6 +288,14 @@ class DiffTests(unittest.TestCase):
                 self.assertIn("user database", d.not_compared[0])
                 self.assertIn(words, d.not_compared[0])
 
+    def test_compared_lists_sections_read_in_both(self):
+        both = data(section([grant()]), section([], key="system"))
+        d = diff_snapshots(both, data(section([grant()])))
+        self.assertEqual(d.compared, ["user"])
+        skipped = section([], skipped="no FDA")
+        d = diff_snapshots(data(skipped), data(skipped))
+        self.assertEqual(d.compared, [])
+
     def test_other_section_still_compared(self):
         old = data(section([grant()]), section([grant(database="system")], key="system"))
         new = data(section([grant()]))  # e.g. --only user
@@ -320,6 +340,12 @@ class FormatTests(unittest.TestCase):
         self.assertIn("client_path: /Users/alice/Applications/TCCAuditPeek.app -> (empty)",
                       out)
 
+    def test_nothing_compared_is_not_no_changes(self):
+        skipped = section([], skipped="no FDA")
+        out = format_diff(diff_snapshots(data(skipped), data(skipped)), "b", "t")
+        self.assertNotIn("No changes.", out)
+        self.assertIn("Nothing compared: no database was read in both runs.", out)
+
     def test_not_compared_listed(self):
         d = diff_snapshots(data(section([], skipped="no FDA")), data(section([grant()])))
         out = format_diff(d, "b", "t")
@@ -348,6 +374,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual([g["client"] for g in out["removed"]], ["gone"])
         self.assertEqual(out["changed"], [])
         self.assertEqual(out["not_compared"], [])
+        self.assertEqual(out["compared"], ["user"])
         d = self.diff([grant()], [grant(allowed="denied")])
         out = json.loads(diff_to_json(d, "b", "t"))
         self.assertEqual(out["changed"][0]["fields"], ["allowed"])

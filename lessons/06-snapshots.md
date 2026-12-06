@@ -140,7 +140,7 @@ diff 1-added.txt 2-resigned.txt
 
 **Predict first:** will `diff` show Peek's line as changed?
 
-The prediction in this plan is **no output at all**. The database stores the
+The answer (confirmed in your run) is **no output at all**. The database stores the
 *requirement*, not the app. Replacing the app changes nothing in the row
 until TCC next checks it (when the app asks again). A diff of the raw
 database can't see a replaced app. `tccaudit` checks the app on disk
@@ -257,7 +257,9 @@ python3 tccaudit.py --only user --brief
 It should say `skipped: … grant Full Disk Access to your terminal …`.
 
 A tip if you pick B: a `--diff` against your baseline is the quickest audit,
-so turn FDA on, run `--diff`, and turn it off again.
+so turn FDA on, restart Terminal, run `--diff`, and turn it off again. If
+you forget the restart, `--diff` says "Nothing compared" and exits with
+code 3. That's not a clean result; nothing was looked at.
 
 Tell the chat which option you chose and why. It goes in the spec as the
 project's last decision.

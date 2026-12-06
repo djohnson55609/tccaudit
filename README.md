@@ -13,7 +13,7 @@ Terminal, then added to the tool. It's the companion to `pershunt`: pershunt
 shows what starts automatically, tccaudit shows what those programs are
 allowed to do.
 
-**Status:** Lessons 1–5 done; Lesson 6 in progress.
+**Status:** all six lessons done.
 
 | Lesson | Topic | Status |
 |--------|-------|--------|
@@ -22,7 +22,7 @@ allowed to do.
 | 3 | Code requirements: grants tied to signatures | done |
 | 4 | Automation (Apple Events) | done |
 | 5 | Inheritance and the attacker's view | done |
-| 6 | Snapshots and diff; the Full Disk Access decision | in progress |
+| 6 | Snapshots and diff; the Full Disk Access decision | done |
 
 ## Requirement: Full Disk Access
 
@@ -76,6 +76,9 @@ Changed:
 - A database that was skipped (no Full Disk Access) or not read (`--only`)
   in either run is **not compared**, and the diff says so. Otherwise a
   baseline taken without access would make every grant look added.
+  `--save-snapshot` warns about a skipped database. If *no* database was
+  compared, `--diff` says "Nothing compared" (never "No changes.") and exits
+  with code 3, so a forgotten Terminal restart can't pass as a clean audit.
 - Snapshots are written with mode `0600` and never over an existing file.
   They list which apps hold which grants, so keep them in a private folder
   (`mkdir -m 700 ~/tccaudit-snapshots`), not in `/tmp` or this repo.

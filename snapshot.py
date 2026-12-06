@@ -39,7 +39,7 @@ _LIST_FIELDS = ("entitlements", "flags")
 _GRANT_FIELDS = [f for f in dataclasses.fields(Grant)]
 
 Change = namedtuple("Change", "old new fields")
-DiffResult = namedtuple("DiffResult", "added removed changed not_compared")
+DiffResult = namedtuple("DiffResult", "added removed changed not_compared compared")
 
 
 class SnapshotError(Exception):
@@ -190,10 +190,11 @@ def load_snapshot(path: str, max_bytes: int = MAX_BYTES) -> dict:
     if not isinstance(data.get("sections"), list):
         raise SnapshotError("{}: 'sections' must be a list".format(path))
     sections = [_check_section(s, i) for i, s in enumerate(data["sections"])]
-    keys = [s["key"] for s in sections]
-    for key in keys:
-        if keys.count(key) > 1:
-            raise SnapshotError("{}: section '{}' appears twice".format(path, key))
+    seen = set()  # a set, not list.count(): a tampered file can't make this slow
+    for s in sections:
+        if s["key"] in seen:
+            raise SnapshotError("{}: section '{}' appears twice".format(path, s["key"]))
+        seen.add(s["key"])
     return {"format": FORMAT, "version": VERSION, "taken": data["taken"],
             "sections": sections}
 
@@ -237,7 +238,7 @@ def _diff_grants(old_g: List[dict], new_g: List[dict], result: DiffResult) -> No
 
 
 def diff_snapshots(old_data: dict, new_data: dict) -> DiffResult:
-    result = DiffResult([], [], [], [])
+    result = DiffResult([], [], [], [], [])
     old = {s["key"]: s for s in old_data["sections"]}
     new = {s["key"]: s for s in new_data["sections"]}
     for key in dict.fromkeys(list(new) + list(old)):
@@ -257,6 +258,7 @@ def diff_snapshots(old_data: dict, new_data: dict) -> DiffResult:
             result.not_compared.append(
                 "{} database: not compared ({})".format(key, why))
             continue
+        result.compared.append(key)
         _diff_grants(o["grants"], n["grants"], result)
     return result
 
@@ -309,7 +311,11 @@ def format_diff(diff: DiffResult, baseline: str, taken: str) -> str:
                                                        _clean(taken))]
     lines.extend("  ! " + _clean(note) for note in diff.not_compared)
     lines.append("")
-    if not (diff.added or diff.removed or diff.changed):
+    if not diff.compared:
+        # Never "No changes." when nothing was looked at: under FDA option B
+        # that would be a false all-clear.
+        lines.extend(["Nothing compared: no database was read in both runs.", ""])
+    elif not (diff.added or diff.removed or diff.changed):
         lines.extend(["No changes.", ""])
     for title, grants in (("Added:", diff.added), ("Removed:", diff.removed)):
         if grants:
@@ -330,7 +336,7 @@ def format_diff(diff: DiffResult, baseline: str, taken: str) -> str:
 def diff_to_json(diff: DiffResult, baseline: str, taken: str) -> str:
     return json.dumps({
         "baseline": baseline, "taken": taken,
-        "not_compared": diff.not_compared,
+        "compared": diff.compared, "not_compared": diff.not_compared,
         "added": diff.added, "removed": diff.removed,
         "changed": [{"old": c.old, "new": c.new, "fields": c.fields}
                     for c in diff.changed],
