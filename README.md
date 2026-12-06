@@ -13,7 +13,7 @@ Terminal, then added to the tool. It's the companion to `pershunt`: pershunt
 shows what starts automatically, tccaudit shows what those programs are
 allowed to do.
 
-**Status:** Lessons 1–4 done; Lesson 5 in progress (code done, real run pending).
+**Status:** Lessons 1–4 done; Lesson 5 in progress (real run verified, review pending).
 
 | Lesson | Topic | Status |
 |--------|-------|--------|
