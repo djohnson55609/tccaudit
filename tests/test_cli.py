@@ -153,3 +153,90 @@ class InheritedSummaryCliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SnapshotCliTests(unittest.TestCase):
+    """--save-snapshot and --diff, on the same fake databases."""
+
+    setUp = MainTests.setUp
+
+    def run_both(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = tccaudit.main(list(argv), home=self.home, signer=signer, app_dirs=[],
+                                 system_db=self.system_db)
+        return code, out.getvalue(), err.getvalue()
+
+    def snap(self):
+        return os.path.join(self.home, "base.json")
+
+    def test_save_then_diff_no_changes(self):
+        code, out, _ = self.run_both("--save-snapshot", self.snap())
+        self.assertEqual(code, 0)
+        self.assertIn("Saved 3 grants to " + self.snap(), out)
+        self.assertIn("private", out)
+        self.assertNotIn("==", out)  # no report, just the confirmation
+        code, out, _ = self.run_both("--diff", self.snap())
+        self.assertEqual(code, 0)
+        self.assertIn("No changes.", out)
+        self.assertIn("0 added, 0 removed, 0 changed.", out)
+
+    def test_diff_sees_a_new_grant(self):
+        self.run_both("--save-snapshot", self.snap())
+        db = os.path.join(self.home, "Library", "Application Support",
+                          "com.apple.TCC", "TCC.db")
+        os.remove(db)
+        make_db(db, [
+            {"service": "kTCCServiceCamera", "client": "com.example.allowed"},
+            {"service": "kTCCServiceMicrophone", "client": "com.example.denied",
+             "auth_value": 0},
+            {"service": "kTCCServiceScreenCapture", "client": "com.example.new"}])
+        code, out, _ = self.run_both("--diff", self.snap())
+        self.assertEqual(code, 0)
+        self.assertIn("Added:", out)
+        self.assertIn("com.example.new", out)
+        self.assertIn("1 added, 0 removed, 0 changed.", out)
+
+    def test_diff_json(self):
+        self.run_both("--save-snapshot", self.snap())
+        code, out, _ = self.run_both("--diff", self.snap(), "--json")
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual(data["baseline"], self.snap())
+        self.assertEqual((data["added"], data["removed"], data["changed"]), ([], [], []))
+
+    def test_diff_with_only_marks_other_database(self):
+        self.run_both("--save-snapshot", self.snap())
+        code, out, _ = self.run_both("--diff", self.snap(), "--only", "user")
+        self.assertEqual(code, 0)
+        self.assertIn("system database: not compared (not read in this run)", out)
+        self.assertIn("0 added, 0 removed, 0 changed.", out)
+
+    def test_save_refuses_existing_file(self):
+        with open(self.snap(), "w") as f:
+            f.write("keep")
+        code, out, err = self.run_both("--save-snapshot", self.snap())
+        self.assertEqual(code, 2)
+        self.assertIn("already exists", err)
+        with open(self.snap()) as f:
+            self.assertEqual(f.read(), "keep")
+
+    def test_diff_bad_snapshot(self):
+        code, _, err = self.run_both("--diff", os.path.join(self.home, "nope.json"))
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read snapshot", err)
+        with open(self.snap(), "w") as f:
+            f.write("[]")
+        code, _, err = self.run_both("--diff", self.snap())
+        self.assertEqual(code, 2)
+        self.assertIn("not a tccaudit snapshot", err)
+
+    def test_refused_combinations(self):
+        for argv in (("--save-snapshot", "a", "--diff", "b"),
+                     ("--save-snapshot", "a", "--allowed-only"),
+                     ("--diff", "b", "--allowed-only"),
+                     ("--save-snapshot", "a", "--json")):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as e:
+                    self.run_both(*argv)
+                self.assertEqual(e.exception.code, 2)

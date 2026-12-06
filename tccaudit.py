@@ -21,6 +21,7 @@ from check_user import user_section  # noqa: E402
 from finding import Section  # noqa: E402
 from inherit import summary  # noqa: E402
 from report import format_text, to_json  # noqa: E402
+import snapshot  # noqa: E402
 from signing import check_signature, run_command  # noqa: E402
 from tccdb import SYSTEM_DB  # noqa: E402
 
@@ -63,7 +64,21 @@ def build_parser() -> argparse.ArgumentParser:
                         help="read just one database (user or system)")
     parser.add_argument("--allowed-only", action="store_true",
                         help="hide denied entries")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--save-snapshot", metavar="FILE",
+                       help="save every grant to a new private FILE (a baseline)")
+    group.add_argument("--diff", metavar="FILE",
+                       help="show what changed since the snapshot in FILE")
     return parser
+
+
+def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    snap = args.save_snapshot or args.diff
+    if snap and args.allowed_only:
+        # A snapshot without denied grants would make them look removed.
+        parser.error("--allowed-only can't be used with --save-snapshot or --diff")
+    if args.save_snapshot and args.json:
+        parser.error("--json can't be used with --save-snapshot (the file is JSON)")
 
 
 def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
@@ -72,7 +87,9 @@ def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
          system_db: str = SYSTEM_DB,
          runner: Callable = run_command,
          nested_dirs=(SYSTEM_EXTENSIONS,)) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    check_args(parser, args)
     # Never crash on output: an ASCII-only terminal gets "\u2192" for "→".
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
@@ -84,6 +101,28 @@ def main(argv: Optional[List[str]] = None, home: Optional[str] = None,
     for name in names:
         sections.extend(CHECKS[name](home, signer, app_dirs, args.allowed_only, system_db,
                                      runner, nested_dirs))
+
+    if args.save_snapshot:
+        try:
+            n = snapshot.save_snapshot(sections, args.save_snapshot)
+        except snapshot.SnapshotError as e:
+            print("cannot save snapshot: {}".format(e), file=sys.stderr)
+            return 2
+        print("Saved {} grant{} to {}. It lists which apps hold which grants: "
+              "keep it private.".format(n, "" if n == 1 else "s", args.save_snapshot))
+        return 0
+    if args.diff:
+        try:
+            old = snapshot.load_snapshot(args.diff)
+        except snapshot.SnapshotError as e:
+            print("cannot read snapshot: {}".format(e), file=sys.stderr)
+            return 2
+        diff = snapshot.diff_snapshots(old, snapshot.snapshot_data(sections))
+        if args.json:
+            print(snapshot.diff_to_json(diff, args.diff, old["taken"]))
+        else:
+            print(snapshot.format_diff(diff, args.diff, old["taken"]), end="")
+        return 0
 
     if args.json:
         print(to_json(sections))

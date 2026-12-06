@@ -13,7 +13,7 @@ Terminal, then added to the tool. It's the companion to `pershunt`: pershunt
 shows what starts automatically, tccaudit shows what those programs are
 allowed to do.
 
-**Status:** Lessons 1–5 done; Lesson 6 next.
+**Status:** Lessons 1–5 done; Lesson 6 in progress.
 
 | Lesson | Topic | Status |
 |--------|-------|--------|
@@ -22,7 +22,7 @@ allowed to do.
 | 3 | Code requirements: grants tied to signatures | done |
 | 4 | Automation (Apple Events) | done |
 | 5 | Inheritance and the attacker's view | done |
-| 6 | Snapshots and diff | |
+| 6 | Snapshots and diff; the Full Disk Access decision | in progress |
 
 ## Requirement: Full Disk Access
 
@@ -42,7 +42,49 @@ python3 tccaudit.py --json          # machine-readable output
 python3 tccaudit.py --allowed-only  # hide denied entries
 python3 tccaudit.py --only user     # just the user database
 python3 tccaudit.py --only system   # just the system database
+python3 tccaudit.py --save-snapshot ~/tccaudit-snapshots/2026-12-05.json  # a baseline
+python3 tccaudit.py --diff ~/tccaudit-snapshots/2026-12-05.json           # changes since
+python3 tccaudit.py --diff FILE --json                                    # the same, as JSON
 ```
+
+### Snapshots and diff (Lesson 6)
+
+`--save-snapshot FILE` writes every grant, with everything tccaudit worked
+out about it, to a new file. `--diff FILE` runs the checks again and prints
+what was **added**, **removed** or **changed** since:
+
+```
+== Changes since base.json (taken 2026-12-05 16:40) ==
+
+Changed:
+  Documents folder: com.example.helper  [user database]
+    requirement_check: matches -> does not match
+    new flag: the app on disk doesn't satisfy this grant's code requirement: ...
+
+0 added, 0 removed, 1 changed.
+```
+
+- **Identity** is the `access` table's primary key (service, client, client
+  type, target), plus which database. Everything else is state: allowed,
+  reason, when it changed, where the app is, its signature, requirement
+  check, hardened runtime, entitlements, Electron fuses, flags.
+- It catches what a raw database diff can't. Replacing or re-signing an app
+  changes nothing in its row (verified in the Lesson 6 lab), but tccaudit
+  checks the app against the stored requirement on every run, so the diff
+  shows it.
+- A database that was skipped (no Full Disk Access) or not read (`--only`)
+  in either run is **not compared**, and the diff says so. Otherwise a
+  baseline taken without access would make every grant look added.
+- Snapshots are written with mode `0600` and never over an existing file.
+  They list which apps hold which grants, so keep them in a private folder
+  (`mkdir -m 700 ~/tccaudit-snapshots`), not in `/tmp` or this repo.
+- A snapshot can be edited by anything running as you. For a baseline you
+  rely on, keep a copy off the Mac.
+- `--allowed-only` can't be combined with either option (a filtered
+  snapshot would make denied grants look removed). Exit code 2 means the
+  snapshot couldn't be written or read; the reason goes to stderr.
+- Reading a snapshot is defensive: regular files only (no FIFO hangs), at
+  most 50 MiB, every field type-checked, and every value printed escaped.
 
 Without Full Disk Access the section reads `skipped: … grant Full Disk Access
 to your terminal …` instead of failing. A misspelled or absent database says
