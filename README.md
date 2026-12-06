@@ -69,7 +69,7 @@ Changed:
   reason, when it changed, where the app is, its signature, requirement
   check, hardened runtime, entitlements, Electron fuses, flags.
 - It catches what a raw database diff can't. Replacing or re-signing an app
-  changes nothing in its row (verified in the Lesson 6 lab), but tccaudit
+  changes nothing in its row until TCC checks the app again, but tccaudit
   checks the app against the stored requirement on every run, so the diff
   shows it.
 - A database that was skipped (no Full Disk Access) or not read (`--only`)

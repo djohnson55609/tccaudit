@@ -37,10 +37,18 @@ if [ "${1:-}" = "resign" ]; then
         echo "$APP contains symlinks the lab didn't make; not touching it" >&2
         exit 1
     fi
+    old_req=$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^# designated => //p')
     echo "old requirement:"
-    codesign -d -r- "$APP" 2>&1 | sed -n 's/^# designated => /  /p'
-    sed -i '' 's/"Documents: "/"Documents (v2): "/' "$SRC"
+    echo "  $old_req"
+    # A new word on every run, so the binary (and its cdhash) always changes.
+    # The source line is: var line = "\(Date()) Documents: "
+    sed -i '' "s/ Documents[^:\"]*: \"/ Documents (v$(date +%s)): \"/" "$SRC"
     build_and_sign
+    new_req=$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^# designated => //p')
+    if [ -z "$new_req" ] || [ "$new_req" = "$old_req" ]; then
+        echo "the requirement didn't change: Peek wasn't really replaced" >&2
+        exit 1
+    fi
     # Not launched: the grant still holds the old requirement, so
     # tccaudit can see the mismatch. Launching may make TCC update it.
     echo "Re-signed, not launched. Run python3 tccaudit.py --only user now;"
