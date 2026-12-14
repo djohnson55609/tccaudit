@@ -220,6 +220,15 @@ Sample output (placeholder data):
 SQLite still records its read position in the shared-memory `TCC.db-shm`
 file, as any reader does.
 
+## What I learned
+
+- **Permissions follow the responsible app.** Anything started from a terminal
+  uses the terminal's grants, so Full Disk Access on a terminal is wide open.
+- **A grant is tied to a code signature.** Re-signing an ad-hoc app leaves the
+  grant in place but no longer matching, which only a re-check shows.
+- **Deleting an app does not delete its grants.** Reset them first: `tccutil`
+  cannot find an app that is gone.
+
 ## Sections
 
 | Section | Database | Holds |
