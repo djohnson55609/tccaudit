@@ -24,6 +24,17 @@ allowed to do.
 | 5 | Inheritance and the attacker's view | done |
 | 6 | Snapshots and diff; the Full Disk Access decision | done |
 
+## Requirements
+
+macOS and Python 3.9 or newer (Apple's system `python3` is enough). There is
+nothing to install: it uses only the standard library.
+
+```bash
+git clone https://github.com/djohnson55609/tccaudit.git
+cd tccaudit
+python3 tccaudit.py
+```
+
 ## Requirement: Full Disk Access
 
 macOS protects the TCC databases with TCC itself: reading them needs **Full
@@ -315,3 +326,12 @@ python3 -m unittest -v
 
 Standard library only; runs on Apple's system Python 3.9. Tests never open the
 real TCC databases.
+
+The tests and a secret scan (Trivy) also run on every push in CI, defined in
+[`.gitea/workflows/tests.yml`](.gitea/workflows/tests.yml). That workflow is
+written for the self-hosted Gitea server I run at home, so it does not run on
+GitHub.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).
